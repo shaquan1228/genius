@@ -20,6 +20,11 @@ REASONING_DOCUMENTS = (
     "skills/reasoning/references/worked-example.md",
 )
 
+PROOF_BACKEND_FLAGS = (
+    "instructions/skills/reasoning/references/proof-backend",
+    "instructions/skills/reasoning/proof-backend",
+)
+
 
 def load_documents(spec: Experiment, *, source_dir: str | None = None) -> Mapping[str, bytes]:
     root = Path(source_dir).resolve() if source_dir is not None else REPO_ROOT
@@ -36,10 +41,7 @@ def variant_documents(spec: Experiment, *, variant: VariantSettings | None) -> M
     documents = load_documents(spec, source_dir=variant.source_dir)
     if variant.proof_backend is None:
         return documents
-    for flag in (
-        "instructions/skills/reasoning/references/proof-backend",
-        "instructions/skills/reasoning/proof-backend",
-    ):
+    for flag in PROOF_BACKEND_FLAGS:
         if flag in documents:
             return MappingProxyType({**documents, flag: f"{variant.proof_backend}\n".encode()})
     raise ValueError("A proof_backend requires the reasoning skill's proof-backend file")
@@ -113,6 +115,18 @@ def document_selected(name: str, *, selected: tuple[str, ...], prefixes: tuple[s
     return name in selected or name.startswith(prefixes)
 
 
+def proof_backend_notice(skill: str, *, documents: Mapping[str, bytes]) -> str:
+    if skill != "reasoning":
+        return ""
+    for flag in PROOF_BACKEND_FLAGS:
+        if flag in documents:
+            return {
+                b"bend": "Proof backend: bend\n\n",
+                b"markdown": "Proof backend: markdown\n\n",
+            }.get(documents[flag].strip(), "")
+    return ""
+
+
 def prompt(
     profile: Profile,
     *,
@@ -147,14 +161,13 @@ def samples(  # noqa: PLR0913 - explicit sample inputs and native delivery optio
     instruction_root: str = "../instructions",
     sandbox_image: str | None = None,
 ) -> list[Sample]:
-    instructions = {
-        name: inline_file(contents=contents)
-        for name, contents in document_files(profile, documents=documents).items()
-    }
+    selected = document_files(profile, documents=documents)
+    instructions = {name: inline_file(contents=contents) for name, contents in selected.items()}
     return [
         Sample(
             id=case.case_id,
-            input=prompt(
+            input=proof_backend_notice(case.skill, documents=selected)
+            + prompt(
                 profile,
                 case=case,
                 documents=documents,
