@@ -16,9 +16,10 @@ def report(
   match answer:
     case Done{(0, (stdout, _))}:
       actual = blob_id(String.trim(stdout))
-      Report.check(T.CommittedFile{commit, path}, question, T.Returned{actual})
+      +source: T.Source = T.CommittedFile{commit, path}
+      Report.check(source, question, [T.Reading{source, actual}])
     case other:
-      Report.check(T.CommittedFile{commit, path}, question, T.NoResponse{})
+      Report.check(T.CommittedFile{commit, path}, question, [])
 
 def run(+commit: String, +path: String, question: Report.Question<T.CommittedFile{commit, path}>) -> IO(Unit):
   command: List<String> = ["--no-replace-objects", "--literal-pathspecs", "ls-tree", "--full-tree",

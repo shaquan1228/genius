@@ -1,5 +1,6 @@
 import Base
 import ../../../docs/proofs/types.bend as T
+import ../../../docs/proofs/reasoning/history.bend as History
 import ../../../docs/proofs/reasoning/observation.bend as Obs
 
 # The runner asks one of two questions of the same observation.
@@ -33,9 +34,9 @@ def response(recorded: Bool) -> IO(Unit):
     case False{}:
       decision(T.Undecided{})
 
-def check(+source: T.Source, question: Question<source>, observation: T.Observation<source>) -> IO(Unit):
+def check(+source: T.Source, question: Question<source>, history: List<&2, T.Fact>) -> IO(Unit):
   match question:
     case DidRespond{}:
-      response(T.received(source, observation))
+      response(T.received(source, History.recorded_answer(source, history)))
     case CheckPrediction{hypothesis}:
-      decision(Obs.check(source, hypothesis, observation))
+      decision(Obs.check(source, hypothesis, History.recorded_answer(source, history)))

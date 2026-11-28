@@ -5,8 +5,8 @@ import ./observer.bend as Observer
 
 # The observer writes a fresh run ID only after unittest returns a result.
 def checked_run(directory: String, pattern: String, run_id: String, passed: Bool) -> IO(Unit):
-  source: T.Source = T.TestSuite{run_id, directory, pattern}
-  Report.check(source, Report.CheckPrediction{T.Predict{True{}}}, T.Returned{passed})
+  +source: T.Source = T.TestSuite{run_id, directory, pattern}
+  Report.check(source, Report.CheckPrediction{T.Predict{True{}}}, [T.Reading{source, passed}])
 
 def read_result(directory: String, pattern: String, code: U32, lines: List<&2, String>) -> IO(Unit):
   match code lines:
