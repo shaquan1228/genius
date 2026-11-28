@@ -35,6 +35,10 @@ on:
         description: Hugging Face Job timeout
         type: string
         default: 4h
+      time_limit:
+        description: Time limit per sample in seconds. Full comparison requests set shared.time_limit.
+        type: string
+        default: ""
       max_samples:
         description: Concurrent samples per HF job (1 to 16)
         default: "10"
@@ -173,6 +177,7 @@ jobs:
           EVAL_DATASET: ${{ inputs.dataset || 'smoke' }}
           EVAL_LIMIT: ${{ inputs.limit }}
           EVAL_JOB_TIMEOUT: ${{ inputs.job_timeout || '4h' }}
+          EVAL_TIME_LIMIT: ${{ inputs.time_limit }}
           EVAL_MAX_SAMPLES: ${{ inputs.max_samples || '1' }}
           EVAL_COST_LIMIT: ${{ inputs.cost_limit || '0.25' }}
           EVAL_MODEL_COST: ${{ inputs.model_cost || vars.EVAL_MODEL_COST }}
