@@ -85,7 +85,7 @@ def variant_rejects_linked_sources(tmp_path: Path) -> None:
         runner.evaluation_tasks(evaluation.resolve_settings(), request=request)
 
 
-def reasoning_variants_change_only_the_installed_backend_flag() -> None:
+def reasoning_variants_disclose_only_the_selected_backend() -> None:
     control = EvaluationSettings(
         model="mockllm/model",
         dataset="reasoning",
@@ -112,7 +112,18 @@ def _assert_paired_samples(control: Sample, *, treatment: Sample) -> None:
         inline_file(contents=b"markdown\n"),
         inline_file(contents=b"bend\n"),
     )
-    assert (control.id, control.input, left) == (treatment.id, treatment.input, right)
+    assert (control.id, _prompt_body(control, backend="markdown"), left) == (
+        treatment.id,
+        _prompt_body(treatment, backend="bend"),
+        right,
+    )
+
+
+def _prompt_body(sample: Sample, *, backend: str) -> str:
+    notice = f"Proof backend: {backend}\n\n"
+    prompt = str(sample.input)
+    assert prompt.startswith(notice)
+    return prompt.removeprefix(notice)
 
 
 def backend_requires_an_installed_reasoning_skill() -> None:

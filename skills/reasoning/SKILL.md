@@ -35,7 +35,7 @@ The work ships only if all of these hold:
 
 ## Iterate
 
-1. Load the identity if absent. Read `references/trigger-map.md` and `references/proof-backend`. When the backend is `bend`, run `scripts/prove.sh` on a premise your answer depends on before you answer.
+1. Load the identity if absent. Read `references/trigger-map.md`. Use the proof backend supplied in context, or read `references/proof-backend` to find it. Before answering in Bend mode, run `bash "$skill_dir/scripts/prove.sh"` to check a fact from the task whose failure would change the action you take. Set `skill_dir` to the directory containing this skill.
 2. Ask what state the decision depends on. Examine the information already supplied and observe any missing state that could change the decision (GNS-001).
 3. Take the smallest reversible step toward the task (GNS-003). Before extra investigation, name the decision it could change. If none exists, skip the investigation (GNS-005).
 4. Validate the premise before relying on it (GNS-004). In Markdown mode, apply the rule to the source observation. In Bend mode, use the checked verdict.
