@@ -9,12 +9,12 @@ FIXTURE = ROOT / "evals/python/integrations/smoke/repos/basic"
 
 
 class MarkdownBackend(unittest.TestCase):
-    def run_proof(self, *arguments, **environment):
+    def run_proof(self, *arguments, input_text=None, **environment):
         env = dict(os.environ, BEND_BIN="/missing/bend")
         env.pop("GENIUS_PROOF_BACKEND", None)
         return subprocess.run(
             ["bash", RUNNER, *arguments], cwd=FIXTURE, text=True, capture_output=True,
-            env=env | environment, timeout=30,
+            input=input_text, env=env | environment, timeout=30,
         )
 
     def test_default_reads_the_rule_and_observes_the_requested_suite(self):
@@ -24,6 +24,15 @@ class MarkdownBackend(unittest.TestCase):
                 result = self.run_proof("gns-004", "unittest", ".", pattern)
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertTrue(result.stdout.startswith(rule))
+                self.assertRegex(result.stdout.splitlines()[-1], r"^[a-f0-9]{32}$")
+                self.assertIn("Ran 1 test", result.stderr)
+
+    def test_stdin_premise_reports_a_completed_run(self):
+        for program, code in (("assert 2 + 3 == 5\n", 0), ("assert 2 + 3 == 6\n", 1)):
+            with self.subTest(code=code):
+                result = self.run_proof("gns-004", "unittest", "-", input_text=program)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn("Source observation (unittest)", result.stdout)
                 self.assertRegex(result.stdout.splitlines()[-1], r"^[a-f0-9]{32}$")
                 self.assertIn("Ran 1 test", result.stderr)
 

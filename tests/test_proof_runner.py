@@ -12,9 +12,10 @@ RUNNER = ROOT / "skills/reasoning/scripts/prove.sh"
 
 @unittest.skipUnless(BEND, "Bend 2 is required for executable checks")
 class ProofRunner(unittest.TestCase):
-    def run_proof(self, *arguments, cwd=None, **environment):
+    def run_proof(self, *arguments, cwd=None, input_text=None, **environment):
         return subprocess.run(
             ["bash", RUNNER, *arguments], cwd=cwd, text=True, capture_output=True, timeout=30,
+            input=input_text,
             env=dict(os.environ, GENIUS_PROOF_BACKEND="bend", BEND_BIN=BEND, BEND_NO_TELEMETRY="1") | environment,
         )
 
@@ -34,6 +35,26 @@ class ProofRunner(unittest.TestCase):
                 result = self.run_proof("gns-004", "unittest", directory, pattern, cwd=fixture)
                 self.assertEqual(result.returncode, exit_code, result.stderr)
                 self.assertEqual(result.stdout.strip(), decision)
+
+    def test_stdin_premise_checks_the_current_workspace(self):
+        with tempfile.TemporaryDirectory() as workspace, tempfile.TemporaryDirectory() as scratch:
+            source = Path(workspace) / "amounts.txt"
+            source.write_text("12 8 5\n")
+            setup = 'from pathlib import Path\ntotal = sum(map(int, Path("amounts.txt").read_text().split()))\n'
+            cases = (
+                (setup + "assert total == 25\n", 0, "supported"),
+                (setup + "assert total == 26\n", 1, "contradicted"),
+                ("if False:\n    assert False\n", 2, "unavailable"),
+                ("", 2, "unavailable"),
+            )
+            for program, code, decision in cases:
+                with self.subTest(code=code, program=program):
+                    result = self.run_proof(
+                        "gns-004", "unittest", "-", cwd=workspace, input_text=program, TMPDIR=scratch,
+                    )
+                    self.assertEqual((result.returncode, result.stdout.strip()), (code, decision), result.stderr)
+                    self.assertEqual(list(Path(workspace).iterdir()), [source])
+                    self.assertEqual(list(Path(scratch).iterdir()), [])
 
     def test_predictions_about_literal_parser_inputs(self):
         cases = (

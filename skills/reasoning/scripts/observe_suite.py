@@ -1,4 +1,5 @@
-"""Observe a unittest discovery suite in the current checkout."""
+"""Observe a discovered suite or a supplied premise in the current checkout."""
+import ast
 import contextlib
 import sys
 import unittest
@@ -14,7 +15,19 @@ class SuiteResult(unittest.TextTestResult):
         self.any_passed = True
 
 
-def main(directory, pattern):
+def stdin_test(premise_file):
+    module = ast.parse(Path(premise_file).read_bytes(), filename="<stdin>")
+    if not module.body or not isinstance(module.body[-1], ast.Assert):
+        raise ValueError("stdin check must end with an assert statement")
+    program = compile(module, "<stdin>", "exec", dont_inherit=True, optimize=0)
+
+    def check_premise():
+        exec(program, {"__name__": "__main__", "__file__": "<stdin>"})
+
+    return unittest.FunctionTestCase(check_premise)
+
+
+def main(directory, pattern, premise_file=None):
     root = Path.cwd()
     target = (root / directory).resolve()
     if not target.is_relative_to(root) or not target.is_dir():
@@ -22,7 +35,10 @@ def main(directory, pattern):
         return 2
     sys.path.insert(0, str(root))
     with contextlib.redirect_stdout(sys.stderr):
-        suite = unittest.defaultTestLoader.discover(str(target), pattern=pattern)
+        if premise_file is None:
+            suite = unittest.defaultTestLoader.discover(str(target), pattern=pattern)
+        else:
+            suite = stdin_test(premise_file)
         result = unittest.TextTestRunner(resultclass=SuiteResult).run(suite)
     # Reusing a result keeps its run ID. A fresh run gets a new one.
     print(uuid4().hex)
