@@ -1,5 +1,7 @@
 import Base
 import ../../../docs/proofs/ranked-lookup.bend as Lookup
+import ../../../docs/proofs/reasoning/history.bend as History
+import ../../../docs/proofs/types.bend as T
 
 type Priority is Data:
   Direct{}
@@ -83,5 +85,24 @@ def poker_disagreements_at_the_best_priority_remain_visible() -> {
   Lookup.best(~RowKey, ~Priority, ~Reference, ~row_matches, priorities(), row(),
     [Label{row(), Direct{}, Call{}}, Label{row(), Reported{}, Call{}}, Label{row(), Direct{}, Fold{}}]) ==
     [Label{row(), Direct{}, Call{}}, Label{row(), Direct{}, Fold{}}] : List<&2, Reference>
+}:
+  {==}
+
+def requested_run() -> T.Source:
+  T.TestSuite{"asked", ".", "test*.py"}
+
+def recorded_answer_uses_only_the_requested_run() -> {
+  History.recorded_answer(requested_run(), [
+    T.Reading{T.TestSuite{"other", ".", "test*.py"}, False{}},
+    T.Reading{requested_run(), True{}},
+    T.Reading{requested_run(), True{}}
+  ]) == T.Returned{True{}} : T.Observation<requested_run()>
+}:
+  {==}
+
+def conflicting_recorded_answers_are_undecided() -> {
+  History.recorded_answer(requested_run(), [
+    T.Reading{requested_run(), True{}}, T.Reading{requested_run(), False{}}
+  ]) == T.NoResponse{} : T.Observation<requested_run()>
 }:
   {==}
