@@ -5,12 +5,15 @@ usage() {
   cat <<'HELP'
 Usage: prove.sh postulate-001 git-blob COMMIT PATH
        prove.sh gns-004 git-blob COMMIT PATH EXPECTED_BLOB
+       prove.sh gns-004 unittest -
        prove.sh gns-004 unittest DIRECTORY [PATTERN]
        prove.sh gns-004 json-parse INPUT accepted|rejected [PARSER_VERSION]
 
 Use a full object ID resolving to a commit and a repository-relative path.
 A completed lookup tells you whether that path names a blob. An unreadable
 commit leaves the question undecided. unittest checks whether the suite passed.
+For one premise, pipe Python ending in an assert into unittest -. The check
+runs from the current directory and reads the supplied code from a temporary file.
 json-parse checks the literal input with the installed Python JSON parser.
 You can pin the parser version printed by the observer.
 
@@ -26,6 +29,14 @@ invalid() {
   exit 2
 }
 
+invoke() {
+  if [[ -n $premise_file ]]; then
+    "$@"
+  else
+    exec "$@"
+  fi
+}
+
 if [[ ${1:-} == --help ]]; then
   usage
   exit 0
@@ -36,6 +47,7 @@ proof=$1
 source=$2
 shift 2
 scripts=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+premise_file=
 
 case "$proof/$source" in
   postulate-001/git-blob|gns-004/git-blob)
@@ -58,9 +70,17 @@ case "$proof/$source" in
     ;;
   gns-004/unittest)
     [[ $# == 1 || $# == 2 ]] || invalid
-    pattern=${2-test*.py}
-    [[ -n $1 && -n $pattern ]] || invalid
-    set -- "$1" "$pattern"
+    if [[ $1 == - ]]; then
+      [[ $# == 1 ]] || invalid
+      premise_file=$(mktemp)
+      trap 'rm -f -- "$premise_file"' EXIT
+      cat > "$premise_file"
+      set -- . '<stdin>' "$premise_file"
+    else
+      pattern=${2-test*.py}
+      [[ -n $1 && -n $pattern ]] || invalid
+      set -- "$1" "$pattern"
+    fi
     program=check-tests.bend
     ;;
   *) invalid ;;
@@ -69,7 +89,7 @@ esac
 read -r backend < "$scripts/../references/proof-backend"
 case "${GENIUS_PROOF_BACKEND-$backend}" in
   bend)
-    BEND_NO_TELEMETRY=1 exec "${BEND_BIN:-bend}" "$scripts/$program" -- "$@"
+    BEND_NO_TELEMETRY=1 invoke "${BEND_BIN:-bend}" "$scripts/$program" -- "$@"
     ;;
   markdown)
     docs="$scripts/../../../docs"
@@ -88,7 +108,7 @@ case "${GENIUS_PROOF_BACKEND-$backend}" in
         printf '%s' "$1" | python3 -I -B "$scripts/observe_json.py"
         ;;
       unittest)
-        exec python3 -I -B "$scripts/observe_suite.py" "$@"
+        invoke python3 -I -B "$scripts/observe_suite.py" "$@"
         ;;
       git-blob)
         exec git --no-replace-objects --literal-pathspecs ls-tree --full-tree \

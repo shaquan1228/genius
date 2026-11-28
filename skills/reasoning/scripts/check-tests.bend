@@ -27,16 +27,19 @@ def report(directory: String, pattern: String,
     case Fail{(_, detail)}:
       Report.unavailable(detail)
 
-def run(program: String, +directory: String, +pattern: String) -> IO(Unit):
+def run(program: String, +directory: String, +pattern: String, extra: List<String>) -> IO(Unit):
+  args = List.append(&1, String, ["-I", "-B", Observer.path(program, "observe_suite.py"), directory, pattern], extra)
   do IO<Unit>:
     answer: Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run(
-      "python3", ["-I", "-B", Observer.path(program, "observe_suite.py"), directory, pattern], "", 2097152, 120000)
+      "python3", args, "", 2097152, 120000)
     report(directory, pattern, answer)
 
 def arguments(args: List<String>) -> IO(Unit):
   match args:
     case program <> directory <> pattern <> Nil{}:
-      run(program, directory, pattern)
+      run(program, directory, pattern, [])
+    case program <> "." <> "<stdin>" <> premise_file <> Nil{}:
+      run(program, ".", "<stdin>", [premise_file])
     case other:
       Report.unavailable("expected a suite directory and a discovery pattern")
 

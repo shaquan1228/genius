@@ -35,8 +35,8 @@ The work ships only if all of these hold:
 
 ## Iterate
 
-1. Load the identity if absent. Read `references/trigger-map.md`. Use the proof backend supplied in context, or read `references/proof-backend` to find it. Before a check, ask which decision about the task could change if the answer went the other way. Skip the check if you'd make the same decision. Check your reply format separately. In Bend mode, run `bash "$skill_dir/scripts/prove.sh"` to check the fact you chose. Set `skill_dir` to the directory containing this skill.
+1. Load the identity if absent. Read `references/trigger-map.md`. Use the proof backend supplied in context, or read `references/proof-backend` to find it. Set `skill_dir` to the directory containing this skill.
 2. Ask what state the decision depends on. Examine the information already supplied and observe any missing state that could change the decision (GNS-001).
 3. Take the smallest reversible step toward the task (GNS-003). Before extra investigation, name the decision it could change. If none exists, skip the investigation (GNS-005).
-4. Validate the premise before relying on it (GNS-004). In Markdown mode, apply the rule to the source observation. In Bend mode, use the checked verdict.
+4. Ask which decision could change if the check came back the other way. Skip checks that would leave the decision the same. For one fact, pipe Python that reads or recomputes it from the source and ends in an `assert` into `bash "$skill_dir/scripts/prove.sh" gns-004 unittest -`. Use `--help` to find other source checks. Apply the Markdown rule to the observation or use Bend's verdict before relying on the premise (GNS-004). Check your reply format separately.
 5. Use the result to decide whether another step is needed (GNS-002). Once the goal is reached, reply in the requested format and check the reply against Evaluate.
