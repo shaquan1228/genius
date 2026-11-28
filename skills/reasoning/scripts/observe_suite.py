@@ -27,6 +27,12 @@ def stdin_test(premise_file):
     return unittest.FunctionTestCase(check_premise)
 
 
+def load_suite(target, pattern, premise_file):
+    if premise_file is None:
+        return unittest.defaultTestLoader.discover(str(target), pattern=pattern)
+    return stdin_test(premise_file)
+
+
 def main(directory, pattern, premise_file=None):
     root = Path.cwd()
     target = (root / directory).resolve()
@@ -35,10 +41,7 @@ def main(directory, pattern, premise_file=None):
         return 2
     sys.path.insert(0, str(root))
     with contextlib.redirect_stdout(sys.stderr):
-        if premise_file is None:
-            suite = unittest.defaultTestLoader.discover(str(target), pattern=pattern)
-        else:
-            suite = stdin_test(premise_file)
+        suite = load_suite(target, pattern, premise_file)
         result = unittest.TextTestRunner(resultclass=SuiteResult).run(suite)
     # Reusing a result keeps its run ID. A fresh run gets a new one.
     print(uuid4().hex)
