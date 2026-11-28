@@ -1,6 +1,5 @@
 import Base
 import ../../../docs/proofs/types.bend as T
-import ../../../docs/proofs/reasoning/main.bend as Model
 import ./observer.bend as Observer
 import ./report.bend as Report
 
@@ -20,7 +19,7 @@ def checked_case(request: Request, +observed_version: String, answer: Maybe<&2, 
       observed: T.Source = T.ParserCase{observed_version, input}
       do IO<Unit>:
         logged: Unit <- IO.print_err(observed_version)
-        Report.decision(Model.verdict(asked, T.Predict{expected}, [T.Reading{observed, actual}]))
+        Report.check(asked, Report.CheckPrediction{T.Predict{expected}}, [T.Reading{observed, actual}])
     case _ None{}: Report.unavailable("parser returned an unknown outcome")
 
 def report(request: Request, lines: List<&2, String>) -> IO(Unit):

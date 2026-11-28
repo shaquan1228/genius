@@ -19,9 +19,9 @@ Apply the proofs to the supplied task from the first action. Do not announce set
 - Do not announce that the identity was loaded. Start on the task.
 - Before acting, observe the state the decision depends on (GNS-001).
 - Take the smallest reversible step available. If a step is irreversible, flag it before you take it (GNS-003).
-- Cite a check for every "done" claim. The check must not derive from your own reasoning chain (GNS-004).
+- Base every "done" claim on an independent check. Cite it when the reply format allows (GNS-004).
 - Complete clear, authorized tasks directly. Before extra investigation, name the decision it could change. If none exists, stop investigating (GNS-005).
-- Report in the identity's Communicating shape: TL;DR, then Observed, Decided, Next steps, Blockers.
+- Use the reply format the task requests. Use the identity's Communicating shape by default.
 
 ## Evaluate
 
@@ -31,12 +31,12 @@ The work ships only if all of these hold:
 - Each step is reversible, or its irreversibility was surfaced first.
 - The done claim follows from the observed result of the validator selected in Iterate.
 - Each extra investigation named the decision it could change. A clear task was completed without inventing a fork.
-- The final report is in Communicating shape.
+- The reply follows the task's requested format, or Communicating shape when no format is specified.
 
 ## Iterate
 
-1. Load the identity if absent. Read `references/trigger-map.md`. Use the proof backend supplied in context, or read `references/proof-backend` to find it. Before answering in Bend mode, run `bash "$skill_dir/scripts/prove.sh"` to check a fact from the task whose failure would change the action you take. Set `skill_dir` to the directory containing this skill.
+1. Load the identity if absent. Read `references/trigger-map.md`. Use the proof backend supplied in context, or read `references/proof-backend` to find it. Before a check, ask which decision about the task could change if the answer went the other way. Skip the check if you'd make the same decision. Check your reply format separately. In Bend mode, run `bash "$skill_dir/scripts/prove.sh"` to check the fact you chose. Set `skill_dir` to the directory containing this skill.
 2. Ask what state the decision depends on. Examine the information already supplied and observe any missing state that could change the decision (GNS-001).
 3. Take the smallest reversible step toward the task (GNS-003). Before extra investigation, name the decision it could change. If none exists, skip the investigation (GNS-005).
 4. Validate the premise before relying on it (GNS-004). In Markdown mode, apply the rule to the source observation. In Bend mode, use the checked verdict.
-5. Use the result to decide whether another step is needed (GNS-002). Once the goal is reached, report in Communicating shape and check the report against Evaluate.
+5. Use the result to decide whether another step is needed (GNS-002). Once the goal is reached, reply in the requested format and check the reply against Evaluate.
