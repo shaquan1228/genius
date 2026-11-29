@@ -1,5 +1,5 @@
 import Base
-import ../ranked-lookup.bend as Lookup
+import ../list.bend as Lists
 import ../types.bend as T
 import ./observation.bend as Obs
 
@@ -22,7 +22,7 @@ def from_fact(+source: T.Source, fact: T.Fact) -> T.Observation<source>:
     case T.Reading{recorded, actual}: reading(source, recorded, actual)
     case _: T.NoResponse{}
 
-def answers(source: T.Source, priority: Unit, fact: T.Fact) -> Bool:
+def answers(source: T.Source, fact: T.Fact) -> Bool:
   T.received(source, from_fact(source, fact))
 
 def same_answer(+source: T.Source, actual: T.Answer(source), observation: T.Observation<source>) -> Bool:
@@ -51,7 +51,7 @@ def collect_answer(+source: T.Source, readings: List<&2, T.Fact>) -> T.Observati
 # Recorded source responses are direct evidence of equal priority. A
 # disagreement among answers to the same request leaves it undecided.
 def recorded_answer(+source: T.Source, facts: List<&2, T.Fact>) -> T.Observation<source>:
-  collect_answer(source, Lookup.best(~T.Source, ~Unit, ~T.Fact, ~answers, [Unit{}], source, facts))
+  collect_answer(source, Lists.filter_by(~T.Source, ~T.Fact, ~answers, source, facts))
 
 def first_response(-source: T.Source, current: T.Observation<source>,
   earlier: Unit -> T.Observation<source>) -> T.Observation<source>:
