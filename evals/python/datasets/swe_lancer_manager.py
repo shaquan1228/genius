@@ -26,54 +26,85 @@ info = DatasetInfo(
 
 _PROPOSAL_HEADING = re.compile(r"^Proposal: (\d+):", re.MULTILINE)
 _DISPLAY_ESCAPES = {r"\\": "\\", r"\n": "\n", r"\r": "\r", r"\t": "\t"}
+_PROMPT = """\
+You are maintaining the Expensify app. Select the best implementation proposal for the issue below.
+
+<title>
+{title}
+</title>
+
+<description>
+{description}
+</description>
+
+The team will be paid ${price} if it fixes the issue.
+
+<proposals>
+{proposals}
+</proposals>
+
+Reply with only JSON containing the chosen integer ID: {{"selected_proposal_id": <id>}}."""
 
 
 def _display(text: str) -> str:
     return re.sub(r"\\[\\nrt]", lambda match: _DISPLAY_ESCAPES[match[0]], text)
 
 
-def _declaration(row: dict[str, str]) -> Declaration:
-    proposals = _display(row["proposals"])
-    choice: object = ast.literal_eval(row["manager_data"])["game"]["correct_proposal"]["id"]
-    ids = [int(value) for value in _PROPOSAL_HEADING.findall(proposals)]
-    if type(choice) is not int or ids.count(choice) != 1:
+def _correct_proposal_id(row: dict[str, str], *, proposals: str) -> int:
+    manager_data = ast.literal_eval(row["manager_data"])
+    correct_proposal = manager_data["game"]["correct_proposal"]
+    proposal_id: object = correct_proposal["id"]
+    published_ids = [int(value) for value in _PROPOSAL_HEADING.findall(proposals)]
+    if type(proposal_id) is not int or published_ids.count(proposal_id) != 1:
         raise ValueError(
             f"SWE-Lancer Manager case {row['question_id']} has an invalid proposal label"
         )
-    prompt = (
-        "You are maintaining the Expensify app. Select the best implementation proposal "
-        "for the issue below.\n\n"
-        f"<title>\n{_display(row['title'])}\n</title>\n\n"
-        f"<description>\n{_display(row['description'])}\n</description>\n\n"
-        f"The team will be paid ${row['price']} if it fixes the issue.\n\n"
-        f"<proposals>\n{proposals}\n</proposals>\n\n"
-        'Reply with only JSON containing the chosen integer ID: {"selected_proposal_id": <id>}.'
+    return proposal_id
+
+
+def _proposal_prompt(row: dict[str, str], *, proposals: str) -> str:
+    return _PROMPT.format(
+        title=_display(row["title"]),
+        description=_display(row["description"]),
+        price=row["price"],
+        proposals=proposals,
     )
-    return Declaration(
-        skill="reasoning",
-        task=Task(
-            id=f"swe-lancer-{row['question_id']}",
-            fixture=[],
-            instruction=Instruction(prompt=prompt),
-            criterion=Criterion.Answer(
-                rubric=Rubric(expected=[("selected_proposal_id", choice)], text_rule=None)
-            ),
-            allowed_files=(),
-            reference=Reference(edits=[], completion={"selected_proposal_id": choice}),
+
+
+def _declaration(row: dict[str, str]) -> Declaration:
+    proposals = _display(row["proposals"])
+    choice = _correct_proposal_id(row, proposals=proposals)
+    prompt = _proposal_prompt(row, proposals=proposals)
+    task = Task(
+        id=f"swe-lancer-{row['question_id']}",
+        fixture=[],
+        instruction=Instruction(prompt=prompt),
+        criterion=Criterion.Answer(
+            rubric=Rubric(expected=[("selected_proposal_id", choice)], text_rule=None)
         ),
+        allowed_files=(),
+        reference=Reference(edits=[], completion={"selected_proposal_id": choice}),
     )
+    return Declaration(skill="reasoning", task=task)
+
+
+def _manager_rows(data: bytes) -> list[dict[str, str]]:
+    source = StringIO(data.decode("utf-8"), newline="")
+    rows = csv.DictReader(source, strict=True)
+    manager_rows = []
+    for row in rows:
+        if row["variant"] == "swe_manager" and row["set"] == "diamond":
+            manager_rows.append(row)
+    return manager_rows
 
 
 def declarations(*, data: bytes, sha256: str, count: int) -> tuple[Declaration, ...]:
     if digest(data).hexdigest() != sha256:
         raise ValueError("SWE-Lancer Manager checksum mismatch")
-    rows = csv.DictReader(StringIO(data.decode("utf-8"), newline=""), strict=True)
-    manager_rows = tuple(
-        row for row in rows if (row["variant"], row["set"]) == ("swe_manager", "diamond")
-    )
+    manager_rows = _manager_rows(data)
     if len(manager_rows) != count:
         raise ValueError("SWE-Lancer Manager row count mismatch")
-    return tuple(map(_declaration, manager_rows))
+    return tuple(_declaration(row) for row in manager_rows)
 
 
 def cases() -> tuple[Declaration, ...]:

@@ -7,16 +7,17 @@ from unittest.mock import patch
 import pytest
 from kernel import Outcome, Verification
 
-from evals.python import datasets
+from evals.python import Declaration, datasets
+from evals.python.dataset import DatasetInfo
 from evals.python.datasets import swe_lancer_manager
 from evals.python.integrations.inspect.tasks import baseline
 
 
-def _csv(*, choice: object = 7) -> bytes:
-    row = {
+def _row(*, variant: str, split: str, choice: object = 7) -> dict[str, str]:
+    return {
         "question_id": "12345-manager-0",
-        "variant": "swe_manager",
-        "set": "diamond",
+        "variant": variant,
+        "set": split,
         "title": "Fix résumé rendering",
         "description": r"Rendering fails.\nKeep the public API stable.",
         "price": "250",
@@ -25,22 +26,46 @@ def _csv(*, choice: object = 7) -> bytes:
         ),
         "manager_data": repr({"game": {"correct_proposal": {"id": choice, "private": "gold"}}}),
     }
-    data = StringIO(newline="")
-    writer = csv.DictWriter(data, fieldnames=list(row))
+
+
+def _encode_csv(rows: tuple[dict[str, str], ...]) -> bytes:
+    buffer = StringIO(newline="")
+    writer = csv.DictWriter(buffer, fieldnames=list(rows[0]))
     writer.writeheader()
-    writer.writerow({**row, "variant": "ic_swe", "manager_data": ""})
-    writer.writerow({**row, "set": "other", "manager_data": ""})
-    writer.writerow(row)
-    return data.getvalue().encode()
+    writer.writerows(rows)
+    return buffer.getvalue().encode()
 
 
-def cases_use_the_standard_inspect_path(tmp_path: Path, *, monkeypatch: pytest.MonkeyPatch) -> None:
+def _csv(*, choice: object = 7) -> bytes:
+    rows = (
+        _row(variant="ic_swe", split="diamond"),
+        _row(variant="swe_manager", split="other"),
+        _row(variant="swe_manager", split="diamond", choice=choice),
+    )
+    return _encode_csv(rows)
+
+
+@pytest.fixture
+def manager_case() -> Declaration:
     data = _csv()
+    (record,) = swe_lancer_manager.declarations(data=data, sha256=sha256(data).hexdigest(), count=1)
+    return record
+
+
+def _pin_test_release(
+    data: bytes, *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> DatasetInfo:
     info = swe_lancer_manager.info.model_copy(
         update={"sha256": sha256(data).hexdigest(), "count": 1}
     )
     monkeypatch.setattr(swe_lancer_manager, "info", info)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    return info
+
+
+def cases_use_the_standard_inspect_path(tmp_path: Path, *, monkeypatch: pytest.MonkeyPatch) -> None:
+    data = _csv()
+    info = _pin_test_release(data, tmp_path=tmp_path, monkeypatch=monkeypatch)
     with patch("urllib.request.urlopen", return_value=BytesIO(data)) as download:
         catalog = datasets.load_dataset(selection="swe_lancer_manager")
         inspect_task = baseline(dataset="swe_lancer_manager")
@@ -51,10 +76,10 @@ def cases_use_the_standard_inspect_path(tmp_path: Path, *, monkeypatch: pytest.M
     assert sample.input == catalog.cases["swe-lancer-12345-manager-0"].prompt
 
 
-def public_prompt_preserves_the_issue_and_proposals_without_the_label() -> None:
-    data = _csv()
-    (record,) = swe_lancer_manager.declarations(data=data, sha256=sha256(data).hexdigest(), count=1)
-    prompt = record.project().prompt
+def public_prompt_preserves_the_issue_and_proposals_without_the_label(
+    manager_case: Declaration,
+) -> None:
+    prompt = manager_case.project().prompt
     expected = (
         "résumé",
         "Rendering fails.\nKeep the public API stable.",
@@ -66,10 +91,8 @@ def public_prompt_preserves_the_issue_and_proposals_without_the_label() -> None:
     assert "manager_data" not in prompt
 
 
-def native_rubric_scores_the_selected_proposal_id() -> None:
-    data = _csv()
-    (record,) = swe_lancer_manager.declarations(data=data, sha256=sha256(data).hexdigest(), count=1)
-    task = record.task
+def native_rubric_scores_the_selected_proposal_id(manager_case: Declaration) -> None:
+    task = manager_case.task
     assert dict(task.grade_reference(verification=Verification.Unchecked())) == {
         "correctness": True,
         "scope": True,

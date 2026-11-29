@@ -108,11 +108,6 @@ HF token. Direct OpenAI and Anthropic routes can use Inspect's built-in pricing.
 Cost caps are checked after each response, so the final response can exceed the cap.
 Delivery diagnostics currently support reasoning cases.
 
-`swe_lancer_manager` covers the 265 public Diamond Manager cases. Genius presents
-each issue and its proposals as text and scores the selected ID against the
-historical decision. The upstream benchmark also provides an Expensify checkout.
-[SWE-Lancer paper](https://proceedings.mlr.press/v267/miserendino25a.html)
-
 Inspect logs retain scores, verifier evidence, crashes, and cutoffs. Parent logs
 include sample lifecycle events and a final completeness report.
 
