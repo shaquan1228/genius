@@ -1,5 +1,5 @@
 import Base
-import ../../../docs/proofs/ranked-lookup.bend as Lookup
+import ../../../docs/proofs/list.bend as Lists
 import ../../../docs/proofs/reasoning/history.bend as History
 import ../../../docs/proofs/types.bend as T
 
@@ -29,18 +29,18 @@ def suite_history() -> List<&2, SuiteReading>:
    SuiteResult{17n, Direct{}, True{}}]
 
 def suite_lookup_contract(+run: Nat, +history: List<&2, SuiteReading>)
-  -> Lookup.Best(~Nat, ~Priority, ~SuiteReading, ~suite_matches, priorities(), run, history,
-    Lookup.best(~Nat, ~Priority, ~SuiteReading, ~suite_matches, priorities(), run, history)):
-  Lookup.best_is_best(~Nat, ~Priority, ~SuiteReading, ~suite_matches, priorities(), run, history)
+  -> Lists.MatchesAtFirstPriority(~Nat, ~Priority, ~SuiteReading, ~suite_matches, priorities(), run, history,
+    Lists.matches_at_first_priority(~Nat, ~Priority, ~SuiteReading, ~suite_matches, priorities(), run, history)):
+  Lists.first_priority_correct(~Nat, ~Priority, ~SuiteReading, ~suite_matches, priorities(), run, history)
 
 def suite_prefers_direct_evidence() -> {
-  Lookup.best(~Nat, ~Priority, ~SuiteReading, ~suite_matches, priorities(), 17n, suite_history()) ==
+  Lists.matches_at_first_priority(~Nat, ~Priority, ~SuiteReading, ~suite_matches, priorities(), 17n, suite_history()) ==
     [SuiteResult{17n, Direct{}, True{}}] : List<&2, SuiteReading>
 }:
   {==}
 
 def suite_can_fall_back() -> {
-  Lookup.best(~Nat, ~Priority, ~SuiteReading, ~suite_matches, priorities(), 17n,
+  Lists.matches_at_first_priority(~Nat, ~Priority, ~SuiteReading, ~suite_matches, priorities(), 17n,
     [SuiteResult{17n, Reported{}, False{}}]) ==
     [SuiteResult{17n, Reported{}, False{}}] : List<&2, SuiteReading>
 }:
@@ -70,19 +70,19 @@ def row() -> RowKey:
   Row{"fixture-revision", "postflop", 42n}
 
 def poker_lookup_contract(+key: RowKey, +history: List<&2, Reference>)
-  -> Lookup.Best(~RowKey, ~Priority, ~Reference, ~row_matches, priorities(), key, history,
-    Lookup.best(~RowKey, ~Priority, ~Reference, ~row_matches, priorities(), key, history)):
-  Lookup.best_is_best(~RowKey, ~Priority, ~Reference, ~row_matches, priorities(), key, history)
+  -> Lists.MatchesAtFirstPriority(~RowKey, ~Priority, ~Reference, ~row_matches, priorities(), key, history,
+    Lists.matches_at_first_priority(~RowKey, ~Priority, ~Reference, ~row_matches, priorities(), key, history)):
+  Lists.first_priority_correct(~RowKey, ~Priority, ~Reference, ~row_matches, priorities(), key, history)
 
 def poker_wrong_row_is_unanswered() -> {
-  Lookup.best(~RowKey, ~Priority, ~Reference, ~row_matches, priorities(), row(),
+  Lists.matches_at_first_priority(~RowKey, ~Priority, ~Reference, ~row_matches, priorities(), row(),
     [Label{Row{"fixture-revision", "postflop", 43n}, Direct{}, Call{}}]) ==
     Nil{} : List<&2, Reference>
 }:
   {==}
 
 def poker_disagreements_at_the_best_priority_remain_visible() -> {
-  Lookup.best(~RowKey, ~Priority, ~Reference, ~row_matches, priorities(), row(),
+  Lists.matches_at_first_priority(~RowKey, ~Priority, ~Reference, ~row_matches, priorities(), row(),
     [Label{row(), Direct{}, Call{}}, Label{row(), Reported{}, Call{}}, Label{row(), Direct{}, Fold{}}]) ==
     [Label{row(), Direct{}, Call{}}, Label{row(), Direct{}, Fold{}}] : List<&2, Reference>
 }:
