@@ -3,7 +3,7 @@
 Evaluate instruction variants with [Inspect AI](https://inspect.aisi.org.uk/)
 and [Inspect SWE](https://meridianlabs-ai.github.io/inspect_swe/).
 The bundled smoke suite covers structured answers and repository edits.
-HumanEval+ and PokerBench are downloaded on demand from pinned sources.
+HumanEval+, PokerBench, and SWE-Lancer Manager are downloaded on demand from pinned sources.
 Use `uv run --project evals python -m evals.python.integrations.hugging_face.compare --help`
 to compare variants or reuse saved runs.
 
@@ -91,7 +91,7 @@ private `genius-eval-results` bucket in your HF namespace. Commit changes before
 | Setting | Usage |
 | --- | --- |
 | `EVAL_MODEL` | `openai/...`, `anthropic/...`, or `hf-inference-providers/...` |
-| `EVAL_DATASET` | `smoke` (default), `humanevalplus`, or `pokerbench` |
+| `EVAL_DATASET` | `smoke` (default), `humanevalplus`, `pokerbench`, or `swe_lancer_manager` |
 | `EVAL_LIMIT` | Maximum cases per profile; omit for the full dataset |
 | `EVAL_SAMPLE_IDS` | JSON list of unique case IDs; use instead of `EVAL_LIMIT` |
 | `EVAL_EPOCHS` | Repeats per case; the hosted launcher defaults to `1` |
@@ -107,6 +107,11 @@ HF provider routes require all four exact prices in `EVAL_MODEL_COST` and use yo
 HF token. Direct OpenAI and Anthropic routes can use Inspect's built-in pricing.
 Cost caps are checked after each response, so the final response can exceed the cap.
 Delivery diagnostics currently support reasoning cases.
+
+`swe_lancer_manager` covers the 265 public Diamond Manager cases. Genius presents
+each issue and its proposals as text and scores the selected ID against the
+historical decision. The upstream benchmark also provides an Expensify checkout.
+[SWE-Lancer paper](https://proceedings.mlr.press/v267/miserendino25a.html)
 
 Inspect logs retain scores, verifier evidence, crashes, and cutoffs. Parent logs
 include sample lifecycle events and a final completeness report.
