@@ -97,9 +97,17 @@ def native_parallel_events(*, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     asyncio.run(run())
     assert progress.current.get() is None
     events = _events(capsys.readouterr().out)
-    assert any(event["event"] == "heartbeat" and event["active"] for event in events)
-    ended = [event for event in events if event["event"] == "sample_end"]
-    assert {(event["case"], event["epoch"]) for event in ended} == {(1, 1), (1, 2), (2, 1), (2, 2)}
+    assert any(_heartbeat_activity(events))
+    ended = _ended_samples(events)
+    assert ended == {(1, 1), (1, 2), (2, 1), (2, 2)}
+
+
+def _heartbeat_activity(events: list[dict[str, object]]) -> list[object]:
+    return [event["active"] for event in events if event["event"] == "heartbeat"]
+
+
+def _ended_samples(events: list[dict[str, object]]) -> set[tuple[object, object]]:
+    return {(event["case"], event["epoch"]) for event in events if event["event"] == "sample_end"}
 
 
 @pytest.mark.parametrize("outcome", ["error", "cancel"])
@@ -130,9 +138,10 @@ def evaluation_stops_heartbeat(outcome: str, *, capsys: pytest.CaptureFixture[st
         assert len(asyncio.all_tasks()) == 1
 
     asyncio.run(run())
-    output = capsys.readouterr().out
-    assert '"outcome": "aborted"' in output
-    assert '"event": "run_end"' in output
+    events = _events(capsys.readouterr().out)
+    ended = [(item["case"], item["outcome"]) for item in events if item["event"] == "sample_end"]
+    assert ended == [("public", "aborted")]
+    assert events[-1]["event"] == "run_end"
 
 
 def native_evaluation_success(*, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -242,21 +251,30 @@ def _events(output: str) -> list[dict[str, object]]:
     return [json.loads(line) for line in output.splitlines() if line.startswith("{")]
 
 
-@pytest.mark.parametrize("source", ["parent", "vm"])
-def telemetry_writes_one_complete_line(source: str) -> None:
-    from evals.python.integrations.hugging_face import sandbox  # noqa: PLC0415
-
+def parent_telemetry_writes_and_flushes_one_sample_line() -> None:
     with patch("sys.stdout") as stream:
-        if source == "parent":
-            progress.Progress(run="run").emit("sample_start", case="public-case")
-        else:
-            sandbox.event("vm_ready", handle="sandbox-id")
+        progress.Progress(run="run").emit("sample_start", case="public-case")
     stream.write.assert_called_once()
     stream.flush.assert_called_once_with()
     line = stream.write.call_args.args[0]
     assert line.endswith("\n")
     assert len(line.splitlines()) == 1
-    assert json.loads(line)["event"] == ("sample_start" if source == "parent" else "vm_ready")
+    event = json.loads(line)
+    assert (event["event"], event["case"]) == ("sample_start", "public-case")
+
+
+def vm_telemetry_writes_and_flushes_one_ready_line() -> None:
+    from evals.python.integrations.hugging_face import sandbox  # noqa: PLC0415
+
+    with patch("sys.stdout") as stream:
+        sandbox.event("vm_ready", handle="sandbox-id")
+    stream.write.assert_called_once()
+    stream.flush.assert_called_once_with()
+    line = stream.write.call_args.args[0]
+    assert line.endswith("\n")
+    assert len(line.splitlines()) == 1
+    event = json.loads(line)
+    assert (event["event"], event["vm_id"]) == ("vm_ready", "sandbox-id")
 
 
 @pytest.mark.parametrize(

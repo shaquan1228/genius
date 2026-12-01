@@ -32,6 +32,16 @@ SOLUTION = "def total(items): return sum(price * quantity for price, quantity in
         ('print("debug", end="")\n' + SOLUTION, "passed"),
         ("import sys\nsys.stdout.buffer.write(b'\\xff\\n')\n" + SOLUTION, "passed"),
     ],
+    ids=[
+        "reference",
+        "wrong-total",
+        "syntax-error",
+        "runtime-error",
+        "system-exit",
+        "process-exit",
+        "debug-output",
+        "binary-output",
+    ],
 )
 def private_checker_classifies_candidate_behavior(
     source: str, *, status: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -116,15 +126,17 @@ def terminating_checker_reaps_candidate_child(tmp_path: Path) -> None:
         text=True,
         env={**os.environ, "GENIUS_VERIFIER_MARKER": "outer"},
     ) as process:
-        with pytest.raises(subprocess.TimeoutExpired):
-            process.communicate(input=checks, timeout=0.1)
-        child_pid = _wait_for_pid(pidfile)
+        child_pid = None
         try:
+            with pytest.raises(subprocess.TimeoutExpired):
+                process.communicate(input=checks, timeout=0.1)
+            child_pid = _wait_for_pid(pidfile)
             process.terminate()
             process.wait(timeout=5)
             with pytest.raises(ProcessLookupError):
                 os.kill(child_pid, 0)
         finally:
             process.kill()
-            with suppress(ProcessLookupError):
-                os.kill(child_pid, signal.SIGKILL)
+            if child_pid is not None:
+                with suppress(ProcessLookupError):
+                    os.kill(child_pid, signal.SIGKILL)

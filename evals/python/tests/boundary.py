@@ -221,52 +221,79 @@ def integrations_import_only_public_operations_and_types(path: Path, *, owner: s
 
 @pytest.mark.parametrize("path", sorted((PYTHON_ROOT / "integrations").rglob("*.py")))
 def integrations_use_supported_owner_import_style(path: Path) -> None:
-    plain = {alias.name for node in _nodes(path, kind=ast.Import) for alias in node.names}
-    assert plain.isdisjoint(f"evals.python.{owner}" for owner in PUBLIC_NAMES)
+    source = path.read_text()
+    assert _direct_owner_imports(source) == set()
 
 
-def _owner_aliases(path: Path) -> dict[str, str]:
-    return {
-        alias.asname or alias.name: alias.name
-        for node in _nodes(path, kind=ast.ImportFrom)
-        if node.module == "evals.python"
+def _direct_owner_imports(source: str) -> set[str]:
+    plain = {
+        alias.name
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Import)
         for alias in node.names
+    }
+    return plain.intersection(f"evals.python.{owner}" for owner in PUBLIC_NAMES)
+
+
+def _owner_aliases(source: str) -> dict[str, str]:
+    aliases = {}
+    for node in ast.walk(ast.parse(source)):
+        match node:
+            case ast.ImportFrom(module="evals.python", names=names):
+                for alias in names:
+                    aliases[alias.asname or alias.name] = alias.name
+            case _:
+                pass
+    return aliases
+
+
+def _qualified_attributes(source: str) -> list[tuple[str, str]]:
+    return [
+        (node.value.id, node.attr)
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+    ]
+
+
+def _unsupported_owner_attributes(
+    qualified: list[tuple[str, str]], *, aliases: dict[str, str]
+) -> set[str]:
+    return {
+        f"{aliases[name]}.{attribute}"
+        for name, attribute in qualified
+        if aliases.get(name) in PUBLIC_NAMES
+        and attribute not in PUBLIC_OPERATIONS.get(aliases[name], set())
     }
 
 
 @pytest.mark.parametrize("path", sorted((PYTHON_ROOT / "integrations").rglob("*.py")))
 def integrations_qualify_only_public_operations(path: Path) -> None:
-    aliases = _owner_aliases(path)
-    for node in _nodes(path, kind=ast.Attribute):
-        if isinstance(node.value, ast.Name) and aliases.get(node.value.id) in PUBLIC_NAMES:
-            assert node.attr in PUBLIC_OPERATIONS.get(aliases[node.value.id], set())
-
-
-def _check_owner_access(path: Path) -> None:
-    integrations_use_supported_owner_import_style(path)
-    integrations_qualify_only_public_operations(path)
+    source = path.read_text()
+    violations = _unsupported_owner_attributes(
+        _qualified_attributes(source), aliases=_owner_aliases(source)
+    )
+    assert violations == set()
 
 
 @pytest.mark.parametrize(
-    ("source", "accepted"),
+    ("source", "direct", "unsupported"),
     [
-        ("import evals.python.verification as v\nv.verify()", False),
-        ("from evals.python import verification as v\nv.verify()", True),
-        ("from evals.python import execution as e\ne.Runtime()", False),
-        ("from evals.python.execution import Runtime", True),
-        ("from evals.python import datasets as d\nd.record()", False),
+        ("import evals.python.verification as v\nv.verify()", {"evals.python.verification"}, set()),
+        ("from evals.python import verification as v\nv.verify()", set(), set()),
+        ("from evals.python import execution as e\ne.Runtime()", set(), {"execution.Runtime"}),
+        ("from evals.python.execution import Runtime", set(), set()),
+        ("from evals.python import datasets as d\nd.record()", set(), {"datasets.record"}),
     ],
+    ids=["direct-module-import", "public-call", "qualified-type", "type-import", "private-call"],
 )
-def owner_import_rules_reject_bypasses_and_allow_public_operations(
-    tmp_path: Path, *, source: str, accepted: bool
+def owner_access_rules_identify_offending_imports_and_attributes(
+    source: str, *, direct: set[str], unsupported: set[str]
 ) -> None:
-    path = tmp_path / "adapter.py"
-    path.write_text(source)
-    if accepted:
-        _check_owner_access(path)
-        return
-    with pytest.raises(AssertionError):
-        _check_owner_access(path)
+    assert _direct_owner_imports(source) == direct
+    violations = _unsupported_owner_attributes(
+        _qualified_attributes(source), aliases=_owner_aliases(source)
+    )
+    assert violations == unsupported
 
 
 @pytest.mark.parametrize("owner", PUBLIC_OPERATIONS)
