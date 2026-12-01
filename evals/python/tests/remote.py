@@ -3,7 +3,6 @@
 import asyncio
 import subprocess
 from collections.abc import Iterator
-from contextlib import nullcontext
 from pathlib import Path
 from threading import Event
 from unittest.mock import Mock, patch
@@ -37,12 +36,12 @@ def _adapter() -> HfSandboxEnvironment:
 
 
 @pytest.fixture(autouse=True)
-def remote_commands(client: Mock) -> Iterator[None]:
+def remote_commands(client: Mock) -> Iterator[Mock]:
     with (
-        patch.object(Sandbox, "create", return_value=client),
+        patch.object(Sandbox, "create", return_value=client) as create,
         patch.object(Sandbox, "connect", return_value=client),
     ):
-        yield
+        yield create
 
 
 def lifecycle(client: Mock) -> None:
@@ -292,31 +291,57 @@ def persistent_runtime_reuses_client(client: Mock) -> None:
     client.close.assert_called_once_with()
 
 
-@pytest.mark.parametrize("valid", [False, True])
-def prepared_runtime_validation(
-    *, valid: bool, client: Mock, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def provision_prepared_image(remote_commands: Mock, *, monkeypatch: pytest.MonkeyPatch) -> Mock:
     monkeypatch.setenv("EVAL_SANDBOX_IMAGE", "private/prepared:fixed")
     monkeypatch.setenv("EVAL_RUN_ID", "run-123")
     monkeypatch.setenv("HF_NAMESPACE", "owner")
-    client.run.return_value = _result(0 if valid else 1)
-    with patch.object(Sandbox, "create", return_value=client) as create:
-        expectation = (
-            nullcontext() if valid else pytest.raises(RuntimeError, match="prepare eval tools")
-        )
-        with expectation:
-            created = backend.create()
-            backend.destroy(created)
-    assert dict(create.call_args.kwargs) == {
-        "image": "private/prepared:fixed",
-        "idle_timeout": 900,
-        "namespace": "owner",
-        "forward_hf_token": False,
-        "labels": {"genius-run": "run-123"},
-    }
-    client.close.assert_called_once_with()
+    return remote_commands
+
+
+def prepared_sandbox_stays_open_until_destroyed(
+    provision_prepared_image: Mock, *, client: Mock
+) -> None:
+    sandbox = backend.create()
+
+    provision_prepared_image.assert_called_once_with(
+        image="private/prepared:fixed",
+        idle_timeout=900,
+        namespace="owner",
+        forward_hf_token=False,
+        labels={"genius-run": "run-123"},
+    )
     setup = client.run.call_args.args[0][2]
-    assert ("apt-get" in setup, "command -v" in setup) == (False, True)
+    assert "command -v" in setup
+    assert "apt-get" not in setup
+    client.close.assert_not_called()
+
+    backend.destroy(sandbox)
+    client.kill.assert_called_once_with()
+    client.close.assert_called_once_with()
+
+
+def failed_tool_check_destroys_prepared_sandbox_during_creation(
+    provision_prepared_image: Mock, *, client: Mock
+) -> None:
+    client.run.return_value = SandboxCommandResult(
+        exit_code=1, stdout="", stderr="missing ocaml", timed_out=False
+    )
+    with pytest.raises(RuntimeError, match=r"prepare eval tools.*\(exit 1\): missing ocaml"):
+        backend.create()
+
+    provision_prepared_image.assert_called_once_with(
+        image="private/prepared:fixed",
+        idle_timeout=900,
+        namespace="owner",
+        forward_hf_token=False,
+        labels={"genius-run": "run-123"},
+    )
+    setup = client.run.call_args.args[0][2]
+    assert "command -v" in setup
+    assert "apt-get" not in setup
+    client.kill.assert_called_once_with()
+    client.close.assert_called_once_with()
 
 
 def cleanup_failure_closes_client(client: Mock) -> None:

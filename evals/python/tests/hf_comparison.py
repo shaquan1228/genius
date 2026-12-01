@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from huggingface_hub import HfApi
@@ -85,12 +85,12 @@ def api(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 
 def _submitted_jobs(api: MagicMock) -> list[dict[str, object]]:
     jobs = []
-    for call in api.run_job.call_args_list:
-        source, results = call.kwargs["volumes"][:2]
-        variant = json.loads(call.kwargs["env"]["EVAL_VARIANT"])
+    for submission in api.run_job.call_args_list:
+        source, results = submission.kwargs["volumes"][:2]
+        variant = json.loads(submission.kwargs["env"]["EVAL_VARIANT"])
         jobs.append(
             {
-                "command": call.kwargs["command"],
+                "command": submission.kwargs["command"],
                 "revision": source.revision,
                 "results_path": results.path,
                 "instructions": variant["source_dir"],
@@ -165,10 +165,17 @@ def submission_failure_cancels_saved_job_ids(
     assert json.loads((tmp_path / "jobs.json").read_text())["jobs"] == {"control": "first-job"}
 
 
-def failed_remote_job_cancels_the_remaining_work(api: MagicMock, *, tmp_path: Path) -> None:
+def failed_remote_job_cancels_each_submitted_job(api: MagicMock, *, tmp_path: Path) -> None:
     api.wait_for_job.return_value = SimpleNamespace(status=SimpleNamespace(stage="ERROR"))
     with pytest.raises(RuntimeError, match="did not complete"):
         compare.execute(_request(), output=tmp_path, namespace="owner")
+    api.cancel_job.assert_has_calls(
+        [
+            call(job_id="control-job", namespace="owner"),
+            call(job_id="treatment-job", namespace="owner"),
+        ],
+        any_order=True,
+    )
     assert api.cancel_job.call_count == 2
 
 

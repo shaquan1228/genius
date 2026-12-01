@@ -24,7 +24,9 @@ def _payload() -> driver.Payload:
     return {"manifest": cast(driver.Manifest, benchmark_info()), "record": _record()}
 
 
-@pytest.mark.parametrize("memory_limit", [None, "1"])
+@pytest.mark.parametrize(
+    "memory_limit", [None, "1"], ids=["default-memory-setting", "explicit-memory-setting"]
+)
 @pytest.mark.parametrize(
     ("source", "status"),
     [
@@ -35,8 +37,11 @@ def _payload() -> driver.Payload:
         ("not valid python!", "invalid_submission"),
         ("import os\nos._exit(0)\ndef identity(x):\n    return x\n", "timed_out"),
     ],
+    ids=["correct-answer", "wrong-answer", "infinite-loop", "syntax-error", "early-exit"],
 )
-def official_checker(*, tmp_path: Path, source: str, status: str, memory_limit: str | None) -> None:
+def checker_reports_submission_status(
+    *, tmp_path: Path, source: str, status: str, memory_limit: str | None
+) -> None:
     (tmp_path / "solution.py").write_text(source)
     environment = {
         **os.environ,
