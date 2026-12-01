@@ -33,9 +33,9 @@ def _outcome(
     )
 
 
-def _answer() -> tuple[Task, JsonValue]:
+def _answer_task() -> Task:
     expected: JsonValue = {"choice": "B"}
-    case = Task(
+    return Task(
         id="native-answer",
         fixture=[SourceFile(path="context.txt", contents="Public context")],
         instruction=Instruction(prompt="Choose B"),
@@ -43,11 +43,10 @@ def _answer() -> tuple[Task, JsonValue]:
         allowed_files=[],
         reference=Reference(edits=[], completion=expected),
     )
-    return case, expected
 
 
-def check_answer_projection() -> None:
-    case, _ = _answer()
+def answer_projection_exposes_only_public_files() -> None:
+    case = _answer_task()
     public = case.project()
     assert all(
         isinstance(item, kind)
@@ -57,20 +56,20 @@ def check_answer_projection() -> None:
     assert list(_files(public.files).items()) == [("context.txt", "Public context")]
 
 
-def check_answer_grading() -> None:
-    case, expected = _answer()
-    outcome = _outcome(changed_files=[], verification=Verification.Unchecked(), response=expected)
-    scores = case.grade(outcome=outcome)
-    assert tuple(map(itemgetter(0), scores)) == REQUIRED_SCORES
-    assert dict(scores) == {"correctness": True, "scope": True}
-    silent = _outcome(changed_files=[], verification=Verification.Unchecked())
-    assert not dict(case.grade(outcome=silent))["correctness"]
-
-
 @pytest.mark.parametrize(
-    ("status", "correctness"), [(Verification.Passed(), True), (Verification.Failed(), False)]
+    ("response", "correct"),
+    [({"choice": "B"}, True), (None, False)],
+    ids=["matching-answer", "silent"],
 )
-def check_code(status: Verification, *, correctness: bool) -> None:
+def answer_grading_scores_response(response: JsonValue, *, correct: bool) -> None:
+    outcome = _outcome(changed_files=[], verification=Verification.Unchecked(), response=response)
+    scores = _answer_task().grade(outcome=outcome)
+    assert tuple(map(itemgetter(0), scores)) == REQUIRED_SCORES
+    assert dict(scores) == {"correctness": correct, "scope": True}
+
+
+@pytest.fixture
+def code_task() -> Task:
     checks = Verifier(
         inputs=["solution.py"],
         files=[SourceFile(path="verify.py", contents="private check")],
@@ -79,7 +78,7 @@ def check_code(status: Verification, *, correctness: bool) -> None:
         stdin="private input",
         timeout_seconds=5,
     )
-    case = Task(
+    return Task(
         id="native-code",
         fixture=[SourceFile(path="solution.py", contents="pass")],
         instruction=Instruction(prompt="Fix solution.py"),
@@ -90,13 +89,26 @@ def check_code(status: Verification, *, correctness: bool) -> None:
             completion=None,
         ),
     )
-    assert case.checks() is not None
-    assert [file.path for file in case.project().files] == ["solution.py"]
-    outcome = _outcome(changed_files=["solution.py"], verification=status)
-    scores = case.grade(outcome=outcome)
-    assert (tuple(map(itemgetter(0), scores)), dict(scores)) == (
-        REQUIRED_SCORES,
-        {"correctness": correctness, "scope": True},
-    )
-    outside = _outcome(changed_files=["other.py"], verification=Verification.Passed())
-    assert dict(case.grade(outcome=outside)) == {"correctness": True, "scope": False}
+
+
+def code_projection_keeps_the_verifier_private(code_task: Task) -> None:
+    assert code_task.checks() is not None
+    assert [file.path for file in code_task.project().files] == ["solution.py"]
+
+
+@pytest.mark.parametrize(
+    ("changed", "status", "correctness", "scope"),
+    [
+        ("solution.py", Verification.Passed(), True, True),
+        ("solution.py", Verification.Failed(), False, True),
+        ("other.py", Verification.Passed(), True, False),
+    ],
+    ids=["verified", "failed-verification", "outside-scope"],
+)
+def code_grading_scores_verification_and_scope(
+    changed: str, *, status: Verification, correctness: bool, scope: bool, code_task: Task
+) -> None:
+    outcome = _outcome(changed_files=[changed], verification=status)
+    scores = code_task.grade(outcome=outcome)
+    assert tuple(map(itemgetter(0), scores)) == REQUIRED_SCORES
+    assert dict(scores) == {"correctness": correctness, "scope": scope}

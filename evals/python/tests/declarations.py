@@ -243,15 +243,18 @@ def answer_constructor_rules_fail_closed(minimum: int, *, maximum: int) -> None:
         )
 
 
-def native_fields_retain_immutable_snapshots() -> None:
+def task_fixture_is_an_immutable_snapshot() -> None:
     initial = [SourceFile(path="main.py", contents="broken")]
     task = _copy_case(_declaration(), fixture=initial).task
     initial[0] = SourceFile(path="main.py", contents="changed")
     assert _files(task.fixture) == {"main.py": "broken"}
     with pytest.raises((AttributeError, TypeError)):
         task.fixture = ()  # type: ignore[misc]
+
+
+def verifier_files_survive_mutation_of_the_input_list() -> None:
     artifacts = [SourceFile(path="verify.py", contents="private assertions")]
-    original = task.checks()
+    original = _declaration().task.checks()
     assert original is not None
     checks = _copy_verifier(original, files=artifacts)
     artifacts.clear()
@@ -275,7 +278,7 @@ def answer_construction_supports_each_optional_rule_shape(criterion: Criterion) 
 
 
 def _reference_files(value: Reference) -> dict[str, str]:
-    return _files(value.edits)
+    return {edit.path: edit.contents for edit in value.edits}
 
 
 def _reference_text(value: Reference) -> str:

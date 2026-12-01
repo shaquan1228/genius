@@ -15,7 +15,6 @@ from evals.python.evaluation import Experiment, resolve_settings
 from evals.python.integrations.evalplus import benchmarks
 from evals.python.integrations.inspect import profiles
 from evals.python.integrations.inspect.tasks import build_task
-from evals.python.tests.projections import reference
 from evals.python.tests.support import choice_case as _choice_case
 
 
@@ -56,7 +55,9 @@ def default_sandbox_is_local() -> None:
 
 
 def public_projection_contains_no_private_material() -> None:
-    for case in datasets.list_cases():
+    cases = datasets.list_cases()
+    assert cases
+    for case in cases:
         assert isinstance(case, Case)
         assert (hasattr(case, "reference"), hasattr(case, "criterion")) == (False, False)
         assert "verifier.py" not in {artifact.path: artifact.contents for artifact in case.files}
@@ -69,15 +70,20 @@ def public_projection_includes_visible_tools() -> None:
     }  # The visible helper remains available to the agent.
 
 
-def all_contract_collections_are_immutable() -> None:
-    case_id = "clear-task"
-    expected = reference(case_id)
+def dataset_metadata_rejects_attribute_writes() -> None:
     info = datasets.describe_dataset(selection="humanevalplus")
     assert info is not None
     with pytest.raises(TypeError):
         info.attributes["new"] = "value"  # type: ignore[index]
+
+
+def reference_edits_reject_replacement() -> None:
+    expected = datasets.get_reference(case_id="clear-task")
     with pytest.raises(TypeError):
         expected.edits[0] = SourceFile(path="new", contents="value")  # type: ignore[index]
+
+
+def default_profile_rejects_preamble_reassignment() -> None:
     spec = evaluation.resolve_settings()
     with pytest.raises(ValidationError, match="frozen"):
         spec.profiles[0].preamble = "changed"
@@ -118,9 +124,12 @@ def public_query_rejects_malformed_run_overrides(payload: dict[str, object]) -> 
         operation(**payload)
 
 
-def unknown_or_unsafe_dataset_is_rejected() -> None:
+def unknown_dataset_reports_missing_module() -> None:
     with pytest.raises(ModuleNotFoundError):
         datasets.list_cases(selection="does-not-exist")
+
+
+def unsafe_dataset_name_fails_validation() -> None:
     with pytest.raises(ValidationError):
         datasets.list_cases(selection="../outside")
 

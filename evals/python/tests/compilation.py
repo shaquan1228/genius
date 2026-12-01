@@ -53,6 +53,10 @@ def compiled_records_retain_canonical_values() -> None:
     dataset = datasets.compile_dataset(cases=(definition,))
     assert fingerprint(dataset.records[definition.task.id]) == fingerprint(definition)
     assert datasets.list_cases(selection=dataset) == tuple(dataset.cases.values())
+
+
+def fingerprints_distinguish_completion_types() -> None:
+    definition = _declaration()
     completions = ("1", 1, 1.0, True, None, [1], {"value": 1})
     typed = {
         fingerprint(
@@ -74,15 +78,21 @@ def fingerprints_follow_kernel_record_equality() -> None:
     assert fingerprint(_completion({"a": 3, "b": 2})) != fingerprint(reordered)
 
 
-def fingerprints_name_each_kernel_variant() -> None:
+def fingerprints_distinguish_all_and_any_predicates() -> None:
     checks = [("a", Predicate.Present(path=["a"]))]
     assert fingerprint(Predicate.All(checks=checks)) != fingerprint(Predicate.Any(checks=checks))
+
+
+def words_predicate_exposes_word_bounds() -> None:
     assert Predicate.Words(path=["a"], min_words=1, max_words=2).to_python() == {
         "kind": "words",
         "path": ["a"],
         "min_words": 1,
         "max_words": 2,
     }
+
+
+def invalid_submission_exposes_verification_kind() -> None:
     assert Verification.InvalidSubmission().to_python() == {"kind": "invalid_submission"}
 
 
@@ -160,6 +170,12 @@ def compiled_provenance_retains_python_metadata() -> None:
         datasets.load_dataset(selection=original).cases_hash
         != datasets.load_dataset(selection=changed).cases_hash
     )
+
+
+def compilation_rejects_metadata_count_mismatch() -> None:
+    info = DatasetInfo(
+        source="python://external", revision="one", sha256="digest", count=1, attributes={}
+    )
     with pytest.raises(ValueError, match="count"):
         datasets.compile_dataset(cases=(), info=info)
 
@@ -171,35 +187,53 @@ def compilation_provenance_retains_private_records() -> None:
     assert a_provenance.cases_hash != b_provenance.cases_hash
 
 
-def compiled_dataset_is_immutable() -> None:
-    dataset = datasets.compile_dataset(cases=(_declaration(),))
+@pytest.fixture
+def compiled() -> Dataset:
+    return datasets.compile_dataset(cases=(_declaration(),))
+
+
+def compiled_records_cannot_be_reassigned(compiled: Dataset) -> None:
     with pytest.raises(FrozenInstanceError):
-        dataset.records = {}  # type: ignore[misc]
-    with pytest.raises(TypeError):
-        cast(dict[str, object], dataset.records)["external"] = "changed"
-    with pytest.raises(TypeError):
-        cast(dict[str, Case], dataset.cases)["external"] = dataset.cases["external"]
-    with pytest.raises(TypeError):
-        dataset.cases["external"].files[0] = SourceFile(path="main.py", contents="changed")  # type: ignore[index]
+        compiled.records = {}  # type: ignore[misc]
 
 
-def empty_and_duplicate_compilation() -> None:
+def compiled_record_map_rejects_writes(compiled: Dataset) -> None:
+    with pytest.raises(TypeError):
+        cast(dict[str, object], compiled.records)["external"] = "changed"
+
+
+def compiled_case_map_rejects_writes(compiled: Dataset) -> None:
+    with pytest.raises(TypeError):
+        cast(dict[str, Case], compiled.cases)["external"] = compiled.cases["external"]
+
+
+def compiled_case_files_reject_replacement(compiled: Dataset) -> None:
+    with pytest.raises(TypeError):
+        compiled.cases["external"].files[0] = SourceFile(path="main.py", contents="changed")  # type: ignore[index]
+
+
+def empty_compilation_exposes_no_cases_or_records() -> None:
     dataset = datasets.compile_dataset(cases=())
     assert datasets.list_cases(selection=dataset) == ()
     assert dataset.records == {}
+
+
+def compilation_rejects_duplicate_declarations() -> None:
     with pytest.raises(ValueError, match="unique"):
         datasets.compile_dataset(cases=(_declaration(), _declaration()))
 
 
-def compile_query_validates_its_boundary_without_bypassing_kernel() -> None:
+def compilation_rejects_list_in_place_of_tuple() -> None:
     compile_dataset: Callable[..., Dataset] = datasets.compile_dataset
     with pytest.raises(ValidationError):
         compile_dataset(cases=[_declaration()])
+
+
+def compilation_requires_private_declarations() -> None:
+    compile_dataset: Callable[..., Dataset] = datasets.compile_dataset
     public_case = datasets.list_cases()[0]
     with pytest.raises(ValidationError):
         compile_dataset(cases=(public_case,))
-    with pytest.raises(DomainValidationError, match="outside allowed_files"):
-        _copy_case(_declaration(), allowed_files=())
 
 
 def unknown_case_in_compiled_dataset_fails_closed() -> None:
@@ -236,7 +270,7 @@ def direct_dataset_construction_validates_metadata_count() -> None:
         Dataset(records={}, info=info)
 
 
-def direct_dataset_construction_validates_native_records() -> None:
+def native_task_rejects_reference_edits_outside_allowed_files() -> None:
     with pytest.raises(DomainValidationError, match="outside allowed_files"):
         _copy_case(_declaration(), allowed_files=())
 

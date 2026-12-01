@@ -23,7 +23,7 @@ from pydantic import JsonValue
 from evals.python import datasets
 from evals.python.datasets import Declaration
 from evals.python.integrations.inspect import scoring
-from evals.python.tests.native_kernel import _answer
+from evals.python.tests.native_kernel import _answer_task
 
 
 def _reply(*, choice: str = "B", reason: str = "One reason") -> JsonValue:
@@ -81,11 +81,11 @@ def composed_answer_retains_field_and_text_evidence(
 
 
 def assessment_and_scores_agree() -> None:
-    task, expected = _answer()
+    task = _answer_task()
     outcome = _outcome(
         changed_files=("unexpected.txt",),
         verification=Verification.Unchecked(),
-        response=expected,
+        response={"choice": "B"},
     )
     result = task.assess(outcome=outcome)
     assert isinstance(result, Assessment.All)
@@ -115,13 +115,16 @@ def nested_assessments_retain_both_success_and_failure() -> None:
     assert dict(root.scores()) == {"correctness": False, "scope": True}
 
 
-def conjunction_identity_and_single_check_projection() -> None:
+def empty_conjunction_passes_without_scores() -> None:
     empty = Assessment(predicate=Predicate.All(checks=[]), observation=None)
+    assert empty.passed()
+    assert empty.scores() == ()
+
+
+def single_check_projects_passed_score_without_observation() -> None:
     single = Assessment(
         predicate=Predicate.Not(check=Predicate.Present(path=["absent"])), observation=None
     )
-    assert empty.passed()
-    assert empty.scores() == ()
     assert dict(single.scores()) == {"passed": True}
     assert single.observed() is None
 
@@ -223,6 +226,9 @@ def tool_traces_and_environment_state_are_graded_as_facts() -> None:
 def native_values_decode_to_plain_json() -> None:
     witness = Reference(edits=[], completion={"ratio": 0.5, "flag": True, "items": (1, "x")})
     assert witness.completion.to_python() == {"ratio": 0.5, "flag": True, "items": [1, "x"]}
+
+
+def native_reference_refuses_unsupported_completion() -> None:
     with pytest.raises(TypeError, match="Unsupported"):
         Reference(edits=[], completion=object())
 
@@ -240,7 +246,7 @@ def unrepresentable_state_cannot_pass_a_negated_check(state: dict[str, object]) 
 
 
 def unrepresentable_extra_field_keeps_the_answer_gradable() -> None:
-    task, _ = _answer()
+    task = _answer_task()
     outcome = _outcome(verification=Verification.Unchecked())
     reply = scoring.observed({"choice": "B", "id": 2**64})
     graded = Outcome(

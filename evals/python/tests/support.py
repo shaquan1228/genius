@@ -7,12 +7,11 @@ from inspect_ai import eval
 from inspect_ai.log import EvalLog, EvalSample
 from inspect_ai.model import ModelCost, ModelInfo, get_model, set_model_info
 from inspect_ai.scorer import CORRECT, INCORRECT
-from kernel import Criterion, Instruction, Reference, Rubric, Task, TextRule, Verifier
+from kernel import Criterion, Instruction, Reference, Rubric, Task, TextRule
 
 from evals.python import datasets
-from evals.python.datasets import Case, Dataset, Declaration, humanevalplus, smoke
+from evals.python.datasets import Dataset, Declaration, humanevalplus, smoke
 from evals.python.tests.declarations import _copy_case
-from evals.python.tests.projections import reference, verifier
 from evals.python.tests.scenarios import Mode
 from evals.python.tests.scenarios import echo_model as _echo_model
 from evals.python.tests.scenarios import scripted as _scripted
@@ -118,17 +117,3 @@ def choice_case(*, case_id: str, a: int, b: int) -> Declaration:
 
 def import_dataset(records: tuple[str, ...]) -> Dataset:
     return datasets.compile_dataset(cases=humanevalplus.declarations(records))
-
-
-def import_records(records: tuple[str, ...]) -> tuple[Case, ...]:
-    return datasets.list_cases(selection=import_dataset(records))
-
-
-def imported_verifier(raw: str) -> Verifier | None:
-    dataset = import_dataset((raw,))
-    return verifier(next(iter(dataset.cases)), selection=dataset)
-
-
-def imported_reference(raw: str) -> Reference:
-    dataset = import_dataset((raw,))
-    return reference(next(iter(dataset.cases)), selection=dataset)

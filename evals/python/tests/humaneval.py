@@ -22,15 +22,6 @@ from evals.python.integrations.inspect.tasks import baseline
 from evals.python.tests.declarations import _files, _public_snapshot, _reference_files
 from evals.python.tests.projections import public_case, verifier
 from evals.python.tests.support import import_dataset as _import_dataset
-from evals.python.tests.support import (
-    import_records as _import_records,
-)
-from evals.python.tests.support import (
-    imported_reference as _imported_reference,
-)
-from evals.python.tests.support import (
-    imported_verifier as _imported_verifier,
-)
 
 
 def _record(**updates: object) -> str:
@@ -50,19 +41,21 @@ def _record(**updates: object) -> str:
 
 def import_preserves_original_private_json() -> None:
     raw = _record()
-    checks = _imported_verifier(raw)
+    dataset = _import_dataset((raw,))
+    checks = dataset.records["humaneval-0"].task.checks()
     assert isinstance(checks, Verifier)
     assert json.loads(checks.stdin)["record"] == raw
     assert str(2**326 + 17) in checks.stdin
 
 
 def imported_case_keeps_grader_private() -> None:
-    case = _import_records((_record(),))[0]
+    dataset = _import_dataset((_record(),))
+    (case,) = datasets.list_cases(selection=dataset)
     assert case.case_id == "humaneval-0"
-    assert _reference_files(_imported_reference(_record()))["solution.py"].endswith(
+    assert _reference_files(dataset.records["humaneval-0"].task.reference)["solution.py"].endswith(
         "    return x\n"
     )
-    assert _files(case.files) == {"solution.py": json.loads(_record())["prompt"]}
+    assert _files(case.files) == {"solution.py": 'def identity(x):\n    """Return x."""\n'}
     assert (
         "canonical_solution" in case.prompt,
         "verifier.py" in {artifact.path: artifact.contents for artifact in case.files},
@@ -70,32 +63,18 @@ def imported_case_keeps_grader_private() -> None:
 
 
 def imported_profile_public_inputs_match() -> None:
-    case = _import_records((_record(),))[0]
-    assert {
-        name: cast(
-            Mapping[str, str],
-            profiles.samples(
-                load_profile(name="genius", spec=evaluation.resolve_settings()),
-                cases=(case,),
-                documents=profiles.load_documents(evaluation.resolve_settings()),
-            )[0].files,
-        )[name]
-        for name in cast(
-            Mapping[str, str],
-            profiles.samples(
-                load_profile(name="baseline", spec=evaluation.resolve_settings()),
-                cases=(case,),
-                documents=profiles.load_documents(evaluation.resolve_settings()),
-            )[0].files,
-        )
-    } == cast(
-        Mapping[str, str],
-        profiles.samples(
-            load_profile(name="baseline", spec=evaluation.resolve_settings()),
-            cases=(case,),
-            documents=profiles.load_documents(evaluation.resolve_settings()),
-        )[0].files,
-    )
+    dataset = _import_dataset((_record(),))
+    (case,) = datasets.list_cases(selection=dataset)
+    spec = evaluation.resolve_settings()
+    documents = profiles.load_documents(spec)
+    mounted = {}
+    for name in ("baseline", "genius"):
+        profile = load_profile(name=name, spec=spec)
+        (sample,) = profiles.samples(profile, cases=(case,), documents=documents)
+        mounted[name] = cast(Mapping[str, str], sample.files)
+    assert "workspace/solution.py" in mounted["baseline"]
+    for path, contents in mounted["baseline"].items():
+        assert mounted["genius"][path] == contents
 
 
 @pytest.mark.parametrize(
@@ -109,16 +88,25 @@ def imported_profile_public_inputs_match() -> None:
         (_record(prompt=1),),
         ("[]",),
     ],
+    ids=[
+        "duplicate",
+        "escaping-id",
+        "negative-id",
+        "padded-id",
+        "empty-entry-point",
+        "numeric-prompt",
+        "non-object",
+    ],
 )
 def malformed_import_rejected(records: tuple[str, ...]) -> None:
     with pytest.raises((ValueError, ValidationError)):
-        _import_records(records)
+        datasets.list_cases(selection=_import_dataset(records))
 
 
 def dataset_selector_preserves_trusted_records() -> None:
     raw = _record()
-    case = _import_records((raw,))[0]
     compiled = _import_dataset((raw,))
+    (case,) = datasets.list_cases(selection=compiled)
     with patch("evals.python.datasets.load_dataset", return_value=compiled):
         assert public_case(case.case_id, selection="humanevalplus") == case
         assert datasets.list_cases(selection="humanevalplus") == (case,)
@@ -192,7 +180,7 @@ def dataset_count_mismatch(*, synthetic_dataset: None, monkeypatch: pytest.Monke
 def duplicate_ids_across_import_batches() -> None:
     records = (*(_record(task_id=f"HumanEval/{i}") for i in range(16)), _record())
     with pytest.raises(ValueError, match="unique"):
-        _import_records(records)
+        datasets.list_cases(selection=_import_dataset(records))
 
 
 def unrelated_evaluator_does_not_change_smoke_provenance(
