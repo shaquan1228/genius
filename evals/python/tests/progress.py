@@ -31,9 +31,14 @@ def invalid_concurrency(value: str) -> None:
         configuration({"EVAL_MODEL": "mockllm/model", "EVAL_MAX_SAMPLES": value})
 
 
-def concurrency_configuration() -> None:
-    assert configuration({"EVAL_MODEL": "mockllm/model"}).max_samples == 1
-    assert configuration({"EVAL_MODEL": "mockllm/model", "EVAL_MAX_SAMPLES": "2"}).max_samples == 2
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [({}, 1), ({"EVAL_MAX_SAMPLES": "2"}, 2)],
+    ids=["default", "configured"],
+)
+def configuration_resolves_max_samples(overrides: dict[str, str], *, expected: int) -> None:
+    settings = configuration({"EVAL_MODEL": "mockllm/model", **overrides})
+    assert settings.max_samples == expected
 
 
 def native_parallel_events(*, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -90,13 +95,9 @@ def native_parallel_events(*, tmp_path: Path, capsys: pytest.CaptureFixture[str]
         assert not completeness.failed(summary)
 
     asyncio.run(run())
-    _assert_lifecycle(capsys.readouterr().out)
     assert progress.current.get() is None
-
-
-def _assert_lifecycle(output: str) -> None:
-    events = _events(output)
-    assert _active_heartbeat(events)
+    events = _events(capsys.readouterr().out)
+    assert any(event["event"] == "heartbeat" and event["active"] for event in events)
     ended = [event for event in events if event["event"] == "sample_end"]
     assert {(event["case"], event["epoch"]) for event in ended} == {(1, 1), (1, 2), (2, 1), (2, 2)}
 
@@ -239,10 +240,6 @@ def public_concurrency_override() -> None:
 
 def _events(output: str) -> list[dict[str, object]]:
     return [json.loads(line) for line in output.splitlines() if line.startswith("{")]
-
-
-def _active_heartbeat(events: list[dict[str, object]]) -> bool:
-    return any(event["event"] == "heartbeat" and bool(event["active"]) for event in events)
 
 
 @pytest.mark.parametrize("source", ["parent", "vm"])

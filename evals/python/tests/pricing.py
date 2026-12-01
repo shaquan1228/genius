@@ -109,8 +109,14 @@ def explicit_routed_prices_override_vendor_defaults() -> None:
         assert pricing.configure(model, request=request) == _rates().model_dump()
 
 
-@pytest.mark.parametrize("limit", [0.004, 0.01])
-def native_cost_limit_records_usage_and_blocks_next_tool(limit: float, *, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("limit", "reason", "expected_calls"),
+    [(0.004, "cost", []), (0.01, None, ["executed"])],
+    ids=["over-budget", "within-budget"],
+)
+def native_cost_limit_records_usage_and_blocks_next_tool(
+    limit: float, *, reason: str | None, expected_calls: list[str], tmp_path: Path
+) -> None:
     dispatched: list[str] = []
 
     @tool
@@ -152,23 +158,18 @@ def native_cost_limit_records_usage_and_blocks_next_tool(limit: float, *, tmp_pa
         cost_limit=limit,
     )
 
-    async def run() -> None:
-        logs = await eval_async(task, model=model, log_dir=str(tmp_path), ctl_server=False)
-        assert logs[0].status == "success"
-        samples = logs[0].samples
-        assert samples is not None
-        assert len(samples) == 1
-        sample = samples[0]
-        if limit < 0.0047:
-            assert sample.limit is not None
-            assert sample.limit.type == "cost"
-        else:
-            assert sample.limit is None
-        assert sample.error is None
-        usage = sample.model_usage[str(model)]
-        assert usage.total_cost == pytest.approx(0.0047)
-        assert usage.input_tokens_cache_read == 2000
-        assert usage.input_tokens_cache_write == 500
+    logs = asyncio.run(eval_async(task, model=model, log_dir=str(tmp_path), ctl_server=False))
+    assert logs[0].status == "success"
+    samples = logs[0].samples
+    assert samples is not None
+    assert len(samples) == 1
+    sample = samples[0]
+    observed_limit = sample.limit.type if sample.limit else None
+    assert observed_limit == reason
+    assert sample.error is None
+    usage = sample.model_usage[str(model)]
+    assert usage.total_cost == pytest.approx(0.0047)
+    assert usage.input_tokens_cache_read == 2000
+    assert usage.input_tokens_cache_write == 500
 
-    asyncio.run(run())
-    assert dispatched == ([] if limit < 0.0047 else ["executed"])
+    assert dispatched == expected_calls

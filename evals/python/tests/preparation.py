@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from inspect_ai import Task
-from inspect_ai.log import EvalLog, read_eval_log
+from inspect_ai.log import read_eval_log
 from inspect_ai.scorer import CORRECT, INCORRECT
 from inspect_ai.scorer._scorer import scorer_create
 from inspect_ai.solver import generate
@@ -201,10 +201,7 @@ def native_profiles_share_fingerprinted_codex_guidance(
     digest = sha256(guidance.encode()).hexdigest()
     assert seen == [guidance, guidance]
     assert [call.kwargs["system_prompt"] for call in factory.call_args_list] == seen
-    _assert_guidance_logs(logs, digest=digest)
-
-
-def _assert_guidance_logs(logs: list[EvalLog], *, digest: str) -> None:
+    assert len(logs) == 2
     for log in logs:
         native = read_eval_log(str(log.location))
         assert native.eval.metadata is not None

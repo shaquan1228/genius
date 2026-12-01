@@ -77,15 +77,13 @@ def native_results_need_no_second_record_format(native_runs: Path) -> None:
     )
     (trial,) = report.runs["control"].trials["small-decision"]
     checks = {"seconds", "correctness.response", "correctness.choice", "correctness.text"}
-    assert (
-        report.estimates["control"]["accuracy"].mean,
-        set(report.comparisons),
-        set(report.comparisons["alternative"].cases),
-        (trial["accuracy"], trial["crashed"], trial["cutoff"], trial["scope"]),
-        checks <= set(trial),
-        (native_runs / "control/run.json").exists(),
-        "| seconds | control |" in comparison.render_report(report),
-    ) == (1.0, {"control", "alternative"}, {"small-decision"}, (1, 0, 0, 1), True, False, True)
+    assert report.estimates["control"]["accuracy"].mean == 1.0
+    assert set(report.comparisons) == {"control", "alternative"}
+    assert set(report.comparisons["alternative"].cases) == {"small-decision"}
+    assert (trial["accuracy"], trial["crashed"], trial["cutoff"], trial["scope"]) == (1, 0, 0, 1)
+    assert checks <= set(trial)
+    assert not (native_runs / "control/run.json").exists()
+    assert "| seconds | control |" in comparison.render_report(report)
     assert ComparisonReport.model_validate_json(report.model_dump_json()) == report
 
 
@@ -243,9 +241,18 @@ def comparison_accepts_named_variants_without_fixed_roles() -> None:
     assert tuple(v.variant.name for v in request.variants) == ("plain", "concise", "detailed")
 
 
-@pytest.mark.parametrize("names", [(), ("solo",), ("same", "same"), ("a", "b")])
-def invalid_variant_sets_are_rejected(names: tuple[str, ...]) -> None:
-    with pytest.raises(ValueError, match=r"at least|baseline|unique"):
+@pytest.mark.parametrize(
+    ("names", "diagnostic"),
+    [
+        ((), "at least"),
+        (("solo",), "at least"),
+        (("same", "same"), "unique"),
+        (("a", "b"), "declared baseline"),
+    ],
+    ids=["empty", "singleton", "duplicate-name", "absent-baseline"],
+)
+def invalid_variant_sets_are_rejected(names: tuple[str, ...], *, diagnostic: str) -> None:
+    with pytest.raises(ValueError, match=diagnostic):
         ComparisonRequest(
             comparison_id="invalid",
             shared=EvaluationSettings(model="mockllm/model"),

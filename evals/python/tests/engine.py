@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
-from inspect_ai.log import EvalLog, EvalSample, read_eval_log
+from inspect_ai.log import read_eval_log
 from inspect_ai.scorer import CORRECT, INCORRECT
 from kernel import Verification
 
@@ -39,29 +39,14 @@ def complete_suite_repeats_and_saves_logs(tmp_path: Path) -> None:
     assert [(log.status, sorted(_results(log))) for log in logs] == [
         ("success", sorted(expected))
     ] * 2
-    _assert_saved_log(read_eval_log(str(logs[0].location)), count=len(expected))
-
-
-def _assert_saved_log(saved: EvalLog, *, count: int) -> None:
+    saved = read_eval_log(str(logs[0].location))
     assert saved.results is not None
+    assert {score.name for score in saved.results.scores} == {"correctness", "scope"}
+    assert saved.status == "success"
     assert saved.samples is not None
-    assert (
-        {score.name for score in saved.results.scores},
-        saved.status,
-        len(saved.samples),
-        set(saved.stats.model_usage),
-    ) == (
-        {"correctness", "scope"},
-        "success",
-        count,
-        {"mockllm/model"},
-    )
-    _assert_answer_judgments(
-        next(filter(lambda sample: sample.id == "small-decision", saved.samples))
-    )
-
-
-def _assert_answer_judgments(sample: EvalSample) -> None:
+    assert len(saved.samples) == len(expected)
+    assert set(saved.stats.model_usage) == {"mockllm/model"}
+    sample = next(sample for sample in saved.samples if sample.id == "small-decision")
     assert sample.scores is not None
     metadata = sample.scores["evaluation"].metadata
     assert metadata is not None

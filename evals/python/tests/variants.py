@@ -1,5 +1,6 @@
 """Exercise independent instruction variants through the real task builder."""
 
+import base64
 from pathlib import Path
 
 import pytest
@@ -21,9 +22,12 @@ def selected_variant_uses_its_own_snapshot(tmp_path: Path) -> None:
     assert [task.name for task in tasks] == ["treatment"]
     assert tasks[0].metadata is not None
     assert tasks[0].metadata["profile"] == "treatment"
-    assert any(
-        "instructions/skills/reasoning/SKILL.md" in (s.files or {}) for s in tasks[0].dataset
-    )
+    assert len(tasks[0].dataset) > 0
+    for sample in tasks[0].dataset:
+        assert sample.files is not None
+        mounted = sample.files["instructions/skills/reasoning/SKILL.md"]
+        assert isinstance(mounted, str)
+        assert base64.b64decode(mounted.split(",", 1)[1]) == b"The edited instructions"
 
 
 def skillless_variant_does_not_load_instructions(tmp_path: Path) -> None:
@@ -37,6 +41,7 @@ def skillless_variant_does_not_load_instructions(tmp_path: Path) -> None:
         ),
     )
     assert len(tasks) == 1
+    assert len(tasks[0].dataset) > 0
     assert all(
         not name.startswith("instructions/") for s in tasks[0].dataset for name in (s.files or {})
     )

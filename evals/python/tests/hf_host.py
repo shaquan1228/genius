@@ -125,11 +125,8 @@ def inspect_evaluation_uses_request_without_reading_job_environment(
             "evals.python.integrations.inspect.evaluation.eval_async", return_value=[]
         ) as evaluate,
     ):
-
-        async def execute() -> int:
-            return assert_type(await evaluation.evaluate(request), int)
-
-        assert asyncio.run(execute()) == 1
+        result = assert_type(asyncio.run(evaluation.evaluate(request)), int)
+        assert result == 1
         assert evaluate.call_args.args[0] is not None
     model.assert_called_once_with("openai/explicit")
     tasks = evaluate.call_args.args[0]
@@ -174,12 +171,8 @@ def hf_job_runs_both_profiles(
         isinstance(model.api, HFInferenceProvidersAPI),
         getattr(model.api, "strict_tools", False),
     ) == (provider == "hf-inference-providers", False)
-    _hf_nonstreaming(model.api)
-
-
-def _hf_nonstreaming(api: object) -> None:
-    if isinstance(api, HFInferenceProvidersAPI):
-        assert api.stream is False
+    if isinstance(model.api, HFInferenceProvidersAPI):
+        assert model.api.stream is False
 
 
 @pytest.mark.parametrize("extra_body", [None, {"prompt_cache_key": "codex-session", "top_k": 5}])

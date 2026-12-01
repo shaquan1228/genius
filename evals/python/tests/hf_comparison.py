@@ -84,28 +84,18 @@ def api(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 
 def runs_independent_jobs_with_pinned_inputs(api: MagicMock, *, tmp_path: Path) -> None:
     compare.execute(_request(), output=tmp_path, namespace="owner")
+    assert api.run_job.call_count == 2
     calls = [call[0] for call in api.mock_calls]
     assert calls.index("wait_for_job") > max(i for i, name in enumerate(calls) if name == "run_job")
-    _assert_volumes(api)
+    for call in api.run_job.call_args_list:
+        assert call.kwargs["command"] == ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"]
+        source_volume, results_volume = call.kwargs["volumes"][:2]
+        assert source_volume.revision == "immutable-revision"
+        assert results_volume.path.startswith("runs/")
+        variant = json.loads(call.kwargs["env"]["EVAL_VARIANT"])
+        assert variant["source_dir"].startswith("/source/.variants/")
     assert "private-token" not in (tmp_path / "jobs.json").read_text()
     assert (tmp_path / "summary.md").read_text() == "summary"
-
-
-def _assert_volumes(api: MagicMock) -> None:
-    for call in api.run_job.call_args_list:
-        assert (
-            call.kwargs["command"],
-            call.kwargs["volumes"][0].revision,
-            call.kwargs["volumes"][1].path.startswith("runs/"),
-            json.loads(call.kwargs["env"]["EVAL_VARIANT"])["source_dir"].startswith(
-                "/source/.variants/"
-            ),
-        ) == (
-            ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"],
-            "immutable-revision",
-            True,
-            True,
-        )
 
 
 @pytest.mark.parametrize("roles", [("control",), ("control", "treatment")])
@@ -372,7 +362,13 @@ def three_variants_share_one_execution_path(
     persisted = ComparisonRequest.model_validate_json((tmp_path / "request.json").read_text())
     assert (persisted.baseline, persisted.variants) == ("concise", request.variants)
     assert json.loads((tmp_path / "comparison.json").read_text())["baseline"] == "concise"
-    _assert_volumes(api)
+    for call in api.run_job.call_args_list:
+        assert call.kwargs["command"] == ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"]
+        source_volume, results_volume = call.kwargs["volumes"][:2]
+        assert source_volume.revision == "immutable-revision"
+        assert results_volume.path.startswith("runs/")
+        variant = json.loads(call.kwargs["env"]["EVAL_VARIANT"])
+        assert variant["source_dir"].startswith("/source/.variants/")
 
 
 def third_submission_failure_cancels_every_started_variant(

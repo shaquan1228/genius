@@ -31,15 +31,20 @@ from evals.python.integrations.inspect.tasks import build_task
 from evals.python.tests.scenarios import crashing as _crashing
 
 
-def _run_crash(kind: AgentKind, *, message: str, monkeypatch: pytest.MonkeyPatch) -> TaskState:
+def _install_crashing_agent(
+    kind: AgentKind, *, message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     factory = Mock(return_value=_crashing(message=message))
     monkeypatch.setitem(
         AGENT_REGISTRY, kind, replace(AGENT_REGISTRY[kind], factory=lambda: factory)
     )
-    state = TaskState(
+
+
+@pytest.fixture
+def agent_state() -> TaskState:
+    return TaskState(
         model=ModelName("mockllm/model"), sample_id="case", epoch=1, input="task", messages=[]
     )
-    return asyncio.run(contained_agent(kind, version="test")(state, Mock()))
 
 
 def registered_harness_uses_shared_and_custom_settings(
@@ -81,12 +86,13 @@ def failure_prefix_matches_inspect_swe(kind: AgentKind, *, module: str) -> None:
 
 @pytest.mark.parametrize("kind", ["claude", "codex"])
 def agent_crash_is_recorded_for_scoring(
-    kind: AgentKind, *, monkeypatch: pytest.MonkeyPatch
+    kind: AgentKind, *, agent_state: TaskState, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     message = (
         f"{AGENT_REGISTRY[kind].failure_prefix} 1: tool 'apply_patch' was not in request.tools"
     )
-    state = _run_crash(kind, message=message, monkeypatch=monkeypatch)
+    _install_crashing_agent(kind, message=message, monkeypatch=monkeypatch)
+    state = asyncio.run(contained_agent(kind, version="test")(agent_state, Mock()))
     assert state.metadata["agent_failure"] == message
 
 
@@ -100,10 +106,11 @@ def agent_crash_is_recorded_for_scoring(
     ],
 )
 def other_runtime_errors_still_abort(
-    kind: AgentKind, *, message: str, monkeypatch: pytest.MonkeyPatch
+    kind: AgentKind, *, message: str, monkeypatch: pytest.MonkeyPatch, agent_state: TaskState
 ) -> None:
+    _install_crashing_agent(kind, message=message, monkeypatch=monkeypatch)
     with pytest.raises(RuntimeError, match=message):
-        _run_crash(kind, message=message, monkeypatch=monkeypatch)
+        asyncio.run(contained_agent(kind, version="test")(agent_state, Mock()))
 
 
 def long_failure_keeps_exit_code_and_provider_error() -> None:
