@@ -73,11 +73,10 @@ def composed_answer_retains_field_and_text_evidence(
     assert isinstance(result, Assessment.All)
     details = scoring.assessment_details(result)
     checks = cast(dict[str, dict[str, object]], details["checks"])
-    assert (
-        result.passed(),
-        checks["response"]["observed"] is not None,
-        checks["text"]["observed"],
-    ) == (passed, present, observed)
+    assert result.passed() == passed
+    has_response = checks["response"]["observed"] is not None
+    assert has_response is present
+    assert checks["text"]["observed"] == observed
 
 
 def assessment_and_scores_agree() -> None:
@@ -197,7 +196,8 @@ def tool_traces_and_environment_state_are_graded_as_facts() -> None:
         reference=Reference(edits=[], completion="5"),
     )
     dataset = datasets.compile_dataset(cases=(Declaration(skill="reasoning", task=task),))
-    assert (task.checks(), bool(dataset.cases_hash)) == (None, True)
+    assert task.checks() is None
+    assert bool(dataset.cases_hash)
     outcome = _outcome(
         verification=Verification.Unchecked(),
         facts=(("trace", [call]), ("state", {"balance": 5, "ratio": 0.5})),

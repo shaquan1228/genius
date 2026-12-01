@@ -64,9 +64,10 @@ def public_evaluation_preserves_validated_settings_at_the_sdk_edge() -> None:
 
     assert result == 3
     evaluate.assert_awaited_once_with(settings)
-    assert evaluate.await_args is not None
-    assert evaluate.await_args.args[0] is settings
-    assert (settings.model, settings.sample_ids) == ("openai/test", ("clear-task",))
+    (invocation,) = evaluate.await_args_list
+    assert invocation.args[0] is settings
+    assert settings.model == "openai/test"
+    assert settings.sample_ids == ("clear-task",)
 
 
 def validated_settings_refuse_model_reassignment() -> None:

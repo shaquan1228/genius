@@ -52,14 +52,16 @@ def imported_case_keeps_grader_private() -> None:
     dataset = _import_dataset((_record(),))
     (case,) = datasets.list_cases(selection=dataset)
     assert case.case_id == "humaneval-0"
-    assert _reference_files(dataset.records["humaneval-0"].task.reference)["solution.py"].endswith(
-        "    return x\n"
-    )
     assert _files(case.files) == {"solution.py": 'def identity(x):\n    """Return x."""\n'}
-    assert (
-        "canonical_solution" in case.prompt,
-        "verifier.py" in {artifact.path: artifact.contents for artifact in case.files},
-    ) == (False, False)
+    assert "canonical_solution" not in case.prompt
+    assert "verifier.py" not in _files(case.files)
+
+
+def imported_reference_contains_the_canonical_solution() -> None:
+    dataset = _import_dataset((_record(),))
+    reference = dataset.records["humaneval-0"].task.reference
+    solution = _reference_files(reference)["solution.py"]
+    assert solution.endswith("    return x\n")
 
 
 def imported_profile_public_inputs_match() -> None:
@@ -139,7 +141,8 @@ def synthetic_dataset(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def dataset_index_keeps_all_cases(synthetic_dataset: None) -> None:
     cases = datasets.list_cases(selection="humanevalplus")
-    assert (len(cases), len({case.case_id for case in cases})) == (164, 164)
+    assert len(cases) == 164
+    assert len({case.case_id for case in cases}) == 164
     assert all(
         tuple({artifact.path: artifact.contents for artifact in case.files}) == ("solution.py",)
         for case in cases

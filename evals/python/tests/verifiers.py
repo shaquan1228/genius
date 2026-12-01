@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from inspect_ai.util._sandbox.local import LocalSandboxEnvironment
-from kernel import Verifier
+from kernel import Task, Verifier
 
 from evals.python import datasets, verification
 from evals.python.integrations.inspect.environments import environment, runtime
@@ -22,6 +22,11 @@ def _snapshot(directory: Path) -> dict[str, bytes]:
 def _seed(case_id: str, *, directory: Path) -> None:
     for artifact in CASES[case_id].files:
         (directory / artifact.path).write_text(artifact.contents)
+
+
+def _write_reference(task: Task, *, directory: Path) -> None:
+    for edit in task.reference.edits:
+        (directory / edit.path).write_text(edit.contents)
 
 
 def _stage(directory: Path, *, candidate: LocalSandboxEnvironment) -> None:
@@ -49,8 +54,7 @@ def reference_passes_without_modifying_candidate_files(
 ) -> None:
     _seed(case_id, directory=tmp_path)
     task = datasets.load_dataset().records[case_id].task
-    for edit in task.reference.edits:
-        (tmp_path / edit.path).write_text(edit.contents)
+    _write_reference(task, directory=tmp_path)
     before = _snapshot(tmp_path)
     _stage(tmp_path, candidate=candidate)
     checks = task.checks()
@@ -81,44 +85,46 @@ def receipt_partial_fixes_fail(
 
 
 @pytest.mark.parametrize(
-    ("settings", "status"),
+    ("edit", "expected_status"),
     [
-        ((30, 30, "value", True), "passed"),
-        ((15, 30, "value", True), "failed"),
-        ((30, 15, "value", True), "failed"),
-        ((30, 30, "30", True), "failed"),
-        ((30, 30, "value", False), "failed"),
+        pytest.param(None, "passed", id="complete-reference"),
+        pytest.param(("config.py", "= 30", "= 15"), "failed", id="old-config-default"),
+        pytest.param(("client.py", "= 30", "= 15"), "failed", id="old-fallback-default"),
+        pytest.param(("client.py", "return value", "return 30"), "failed", id="ignores-override"),
+        pytest.param(
+            (
+                "client.py",
+                '    if value <= 0:\n        raise ValueError("timeout must be positive")\n',
+                "",
+            ),
+            "failed",
+            id="accepts-nonpositive-override",
+        ),
     ],
 )
-def preflight_defaults_overrides_and_validation(
+def preflight_grader_checks_both_defaults_and_override_handling(
+    edit: tuple[str, str, str] | None,
     *,
-    settings: tuple[int, int, str, bool],
-    status: str,
+    expected_status: str,
     candidate: LocalSandboxEnvironment,
     tmp_path: Path,
 ) -> None:
-    config, client, override, rejection = settings
     _seed("known-preflight", directory=tmp_path)
-    (tmp_path / "config.py").write_text(f"timeout_seconds = {config}\n")
     task = datasets.load_dataset().records["known-preflight"].task
-    reference_files = {edit.path: edit.contents for edit in task.reference.edits}
-    source = (
-        reference_files["client.py"]
-        .replace("= 30", f"= {client}")
-        .replace("    return value\n", f"    return {override}\n")
-    )
-    if not rejection:
-        source = source.replace(
-            '    if value <= 0:\n        raise ValueError("timeout must be positive")\n', ""
-        )
-    (tmp_path / "client.py").write_text(source)
+    _write_reference(task, directory=tmp_path)
+    if edit is not None:
+        filename, original, replacement = edit
+        path = tmp_path / filename
+        contents = path.read_text()
+        assert original in contents
+        path.write_text(contents.replace(original, replacement, 1))
     _stage(tmp_path, candidate=candidate)
     checks = task.checks()
     assert isinstance(checks, Verifier)
     result = asyncio.run(
         verification.verify(checks, agent=environment(candidate), runtime=runtime(candidate))
     )
-    assert result.verification.status == status
+    assert result.verification.status == expected_status
 
 
 @pytest.mark.parametrize(

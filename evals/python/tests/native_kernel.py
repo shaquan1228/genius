@@ -45,14 +45,19 @@ def _answer_task() -> Task:
     )
 
 
+def answer_task_uses_native_kernel_types() -> None:
+    task = _answer_task()
+    assert isinstance(task, Task)
+    assert isinstance(task.reference.completion, Value)
+    assert isinstance(task.project(), Case)
+
+
 def answer_projection_exposes_only_public_files() -> None:
-    case = _answer_task()
-    public = case.project()
-    assert all(
-        isinstance(item, kind)
-        for item, kind in ((case, Task), (public, Case), (case.reference.completion, Value))
-    )
-    assert (public.case_id, hasattr(public, "reference"), case.checks()) == (case.id, False, None)
+    task = _answer_task()
+    public = task.project()
+    assert public.case_id == "native-answer"
+    assert not hasattr(public, "reference")
+    assert task.checks() is None
     assert list(_files(public.files).items()) == [("context.txt", "Public context")]
 
 

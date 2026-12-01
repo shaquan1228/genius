@@ -113,14 +113,14 @@ def genius_prompt_names_the_reasoning_skill() -> None:
 
 
 def samples_keep_task_ids_and_metadata() -> None:
-    assert [
-        sample.id
-        for sample in profiles.samples(
-            load_profile(name="genius", spec=evaluation.resolve_settings()),
-            cases=datasets.list_cases(),
-            documents=profiles.load_documents(evaluation.resolve_settings()),
-        )
-    ] == [case.case_id for case in datasets.list_cases()]
+    spec = evaluation.resolve_settings()
+    cases = datasets.list_cases()
+    samples = profiles.samples(
+        load_profile("genius", spec=spec), cases=cases, documents=profiles.load_documents(spec)
+    )
+    assert [sample.id for sample in samples] == [case.case_id for case in cases]
+    for sample in samples:
+        assert sample.metadata == {"case_id": sample.id, "profile": "genius", "dataset": "smoke"}
 
 
 def hash_tracks_contents_and_ignores_mapping_order() -> None:
@@ -282,45 +282,56 @@ def record_updates_cannot_bypass_kernel_validation() -> None:
         _copy_case(definition, fixture=[])
 
 
-@pytest.mark.parametrize("delivery", ["manifest", "inline"])
+@pytest.mark.parametrize(("mode", "includes_contents"), [("manifest", False), ("inline", True)])
 @pytest.mark.parametrize("name", REASONING_DOCUMENTS)
-def delivery_preserves_instruction_bytes_and_baseline(delivery: str, *, name: str) -> None:
-    mode = cast(InstructionDelivery, delivery)
+def delivery_prompt_references_each_document(
+    mode: InstructionDelivery, *, includes_contents: bool, name: str
+) -> None:
+    spec = evaluation.resolve_settings()
     case = datasets.list_cases()[0]
-    root = "/eval/instructions"
-    profile = load_profile(name="genius", spec=evaluation.resolve_settings())
-    before = cast(
-        Mapping[str, str],
-        profiles.samples(
-            profile, cases=(case,), documents=profiles.load_documents(evaluation.resolve_settings())
-        )[0].files,
-    )
     prompt = profiles.prompt(
+        load_profile("genius", spec=spec),
+        case=case,
+        delivery=mode,
+        instruction_root="/eval/instructions",
+        documents=profiles.load_documents(spec),
+    )
+    assert prompt.endswith(case.prompt)
+    assert f"/eval/instructions/{name}" in prompt
+    document = (REPO_ROOT / name).read_text()
+    assert (document in prompt) is includes_contents
+
+
+@pytest.mark.parametrize("mode", ["manifest", "inline"])
+def baseline_prompt_is_the_case_prompt_in_each_delivery_mode(mode: InstructionDelivery) -> None:
+    spec = evaluation.resolve_settings()
+    case = datasets.list_cases()[0]
+    prompt = profiles.prompt(
+        load_profile("baseline", spec=spec),
+        case=case,
+        delivery=mode,
+        documents=profiles.load_documents(spec),
+    )
+    assert prompt == case.prompt
+
+
+@pytest.mark.parametrize("mode", ["manifest", "inline"])
+def rendering_a_delivery_prompt_preserves_mounted_files(mode: InstructionDelivery) -> None:
+    spec = evaluation.resolve_settings()
+    case = datasets.list_cases()[0]
+    profile = load_profile("genius", spec=spec)
+    documents = profiles.load_documents(spec)
+    (before,) = profiles.samples(profile, cases=(case,), documents=documents)
+    profiles.prompt(
         profile,
         case=case,
         delivery=mode,
-        instruction_root=root,
-        documents=profiles.load_documents(evaluation.resolve_settings()),
+        instruction_root="/eval/instructions",
+        documents=documents,
     )
-    assert (
-        prompt.endswith(case.prompt),
-        cast(
-            Mapping[str, str],
-            profiles.samples(
-                profile,
-                cases=(case,),
-                documents=profiles.load_documents(evaluation.resolve_settings()),
-            )[0].files,
-        ),
-        profiles.prompt(
-            load_profile(name="baseline", spec=evaluation.resolve_settings()),
-            case=case,
-            delivery=mode,
-            documents=profiles.load_documents(evaluation.resolve_settings()),
-        ),
-    ) == (True, before, case.prompt)
-    assert f"{root}/{name}" in prompt
-    assert ((REPO_ROOT / name).read_text() in prompt) == (delivery == "inline")
+    (after,) = profiles.samples(profile, cases=(case,), documents=documents)
+    assert before.files is not None
+    assert after.files == before.files
 
 
 def delivery_rejects_unimplemented_skill_instead_of_silently_changing_it() -> None:

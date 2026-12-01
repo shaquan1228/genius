@@ -121,28 +121,38 @@ def declarations_identify_invalid_input(
     assert errors == [(location, error_type)]
 
 
-def dataset_metadata_pins_both_test_splits() -> None:
-    assert (
-        pokerbench.info.revision,
-        pokerbench.info.count,
-        pokerbench.info.attributes["license"],
-        pokerbench.info.attributes["preflop_count"],
-        pokerbench.info.attributes["preflop_filename"],
-        pokerbench.info.attributes["preflop_sha256"],
-        pokerbench.info.attributes["postflop_count"],
-        pokerbench.info.attributes["postflop_filename"],
-        pokerbench.info.attributes["postflop_sha256"],
-    ) == (
-        "7ac61f961c81a50fc0f667820b2fb0e432dfec0d",
-        11000,
-        "apache-2.0",
-        "1000",
-        "preflop_1k_test_set_prompt_and_label.json",
-        "221027a6dace36d4ab13eb6c54431d4522f33c24cc9390b36eb31baf2eb825b4",
-        "10000",
-        "postflop_10k_test_set_prompt_and_label.json",
-        "ba4fdbe4dbd0efa1f33b1a5c73fb4e194da3504bcb1a83e68d26392cd27f348c",
-    )
+def dataset_metadata_pins_revision_total_count_and_license() -> None:
+    assert pokerbench.info.revision == "7ac61f961c81a50fc0f667820b2fb0e432dfec0d"
+    assert pokerbench.info.count == 11000
+    assert pokerbench.info.attributes["license"] == "apache-2.0"
+
+
+@pytest.mark.parametrize(
+    ("split", "count", "filename", "checksum"),
+    [
+        pytest.param(
+            "preflop",
+            "1000",
+            "preflop_1k_test_set_prompt_and_label.json",
+            "221027a6dace36d4ab13eb6c54431d4522f33c24cc9390b36eb31baf2eb825b4",
+            id="preflop",
+        ),
+        pytest.param(
+            "postflop",
+            "10000",
+            "postflop_10k_test_set_prompt_and_label.json",
+            "ba4fdbe4dbd0efa1f33b1a5c73fb4e194da3504bcb1a83e68d26392cd27f348c",
+            id="postflop",
+        ),
+    ],
+)
+def split_metadata_pins_row_count_filename_and_checksum(
+    split: str, *, count: str, filename: str, checksum: str
+) -> None:
+    attributes = pokerbench.info.attributes
+    assert attributes[f"{split}_count"] == count
+    assert attributes[f"{split}_filename"] == filename
+    assert attributes[f"{split}_sha256"] == checksum
 
 
 def cases_load_both_splits_through_the_dataset_loader(

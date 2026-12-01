@@ -129,17 +129,22 @@ def compilation_preserves_independent_public_inputs() -> None:
     )
 
 
-def compilation_preserves_independent_private_inputs() -> None:
-    a, b = _independent_datasets()
-    first_checks = verifier("external", selection=a)
-    second_checks = verifier("external", selection=b)
-    assert first_checks is not None
-    assert second_checks is not None
-    assert (first_checks.stdin, second_checks.stdin) == ("private stdin", "different private stdin")
-    assert (
-        _reference_files(reference("external", selection=a)),
-        _reference_files(reference("external", selection=b)),
-    ) == ({"main.py": "fixed"}, {"main.py": "another fixed solution"})
+def compiled_datasets_keep_their_own_verifier_input() -> None:
+    original, modified = _independent_datasets()
+    first = verifier("external", selection=original)
+    second = verifier("external", selection=modified)
+    assert first is not None
+    assert first.stdin == "private stdin"
+    assert second is not None
+    assert second.stdin == "different private stdin"
+
+
+def compiled_datasets_keep_their_own_reference_files() -> None:
+    original, modified = _independent_datasets()
+    first = reference("external", selection=original)
+    second = reference("external", selection=modified)
+    assert _reference_files(first) == {"main.py": "fixed"}
+    assert _reference_files(second) == {"main.py": "another fixed solution"}
 
 
 def compiled_metadata_queries_do_not_download() -> None:
