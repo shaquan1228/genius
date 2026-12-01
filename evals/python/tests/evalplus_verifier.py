@@ -167,7 +167,8 @@ def encoding_error_invalid_submission() -> None:
     data = _payload()
     with patch.object(Path, "read_text", side_effect=UnicodeError("encoding")):
         evidence = driver.evaluate(data)
-    assert (evidence["status"], evidence["detail"]) == ("invalid_submission", "encoding")
+    assert evidence["status"] == "invalid_submission"
+    assert evidence["detail"] == "encoding"
 
 
 def phase_exception_retains_provenance() -> None:
@@ -309,7 +310,5 @@ def expanded_inputs_can_fail_after_base_passes(
         f"def identity(x):\n    return x if x > {2**200} else 0\n"
     )
     evidence = driver.evaluate(_payload())
-    assert (evidence["status"], evidence["metadata"]["phases"]) == (
-        "failed",
-        {"base": "pass", "plus": "fail"},
-    )
+    assert evidence["status"] == "failed"
+    assert evidence["metadata"]["phases"] == {"base": "pass", "plus": "fail"}

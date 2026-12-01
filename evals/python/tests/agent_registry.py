@@ -116,11 +116,9 @@ def other_runtime_errors_still_abort(
 def long_failure_keeps_exit_code_and_provider_error() -> None:
     message = "Error executing codex cli agent 1: " + "log line\n" * 1000 + "HTTP 400 apply_patch"
     summary = truncated(message)
-    assert (summary[:35], summary[-20:], len(summary) < len(message)) == (
-        "Error executing codex cli agent 1: ",
-        "HTTP 400 apply_patch",
-        True,
-    )
+    assert summary.startswith("Error executing codex cli agent 1: ")
+    assert summary.endswith("HTTP 400 apply_patch")
+    assert len(summary) < len(message)
 
 
 def claude_options_are_fixed() -> None:
@@ -200,7 +198,8 @@ def custom_agent_registry_stays_open_through_public_evaluation_and_tasks(
         documents=profiles.load_documents(spec),
     )
     assert task.metadata is not None
-    assert (task.metadata["agent"], task.metadata["agent_version"]) == ("other", "custom-version")
+    assert task.metadata["agent"] == "other"
+    assert task.metadata["agent_version"] == "custom-version"
 
 
 @pytest.mark.parametrize(

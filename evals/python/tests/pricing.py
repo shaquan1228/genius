@@ -1,12 +1,14 @@
 """Check dollar accounting without contacting a model provider."""
 
 import asyncio
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from inspect_ai import Task, eval_async
 from inspect_ai.dataset import Sample
+from inspect_ai.log import EvalSample
 from inspect_ai.model import (
     ChatCompletionChoice,
     ChatMessageAssistant,
@@ -109,14 +111,15 @@ def explicit_routed_prices_override_vendor_defaults() -> None:
         assert pricing.configure(model, request=request) == _rates().model_dump()
 
 
-@pytest.mark.parametrize(
-    ("limit", "reason", "expected_calls"),
-    [(0.004, "cost", []), (0.01, None, ["executed"])],
-    ids=["over-budget", "within-budget"],
-)
-def native_cost_limit_records_usage_and_blocks_next_tool(
-    limit: float, *, reason: str | None, expected_calls: list[str], tmp_path: Path
-) -> None:
+@dataclass(frozen=True)
+class CostRun:
+    status: str
+    sample: EvalSample
+    dispatched: list[str]
+
+
+@pytest.fixture
+def cost_run(limit: float, *, tmp_path: Path) -> CostRun:
     dispatched: list[str] = []
 
     @tool
@@ -160,13 +163,31 @@ def native_cost_limit_records_usage_and_blocks_next_tool(
 
     logs = asyncio.run(eval_async(task, model=model, log_dir=str(tmp_path), ctl_server=False))
     (log,) = logs
-    assert (log.status, dispatched) == ("success", expected_calls)
     (sample,) = log.samples or []
-    observed_limit = getattr(sample.limit, "type", None)
-    assert (observed_limit, sample.error) == (reason, None)
-    usage = sample.model_usage[str(model)]
-    assert {
-        "dollars": usage.total_cost,
-        "cache_read": usage.input_tokens_cache_read,
-        "cache_write": usage.input_tokens_cache_write,
-    } == {"dollars": pytest.approx(0.0047), "cache_read": 2000, "cache_write": 500}
+    return CostRun(status=log.status, sample=sample, dispatched=dispatched)
+
+
+@pytest.mark.parametrize(
+    ("limit", "expected_limit", "expected_calls"),
+    [
+        pytest.param(0.004, "cost", [], id="over-budget"),
+        pytest.param(0.01, None, ["executed"], id="within-budget"),
+    ],
+)
+def cost_limit_controls_tool_dispatch(
+    cost_run: CostRun, *, expected_limit: str | None, expected_calls: list[str]
+) -> None:
+    assert cost_run.status == "success"
+    limit = cost_run.sample.limit
+    actual_limit = limit.type if limit is not None else None
+    assert actual_limit == expected_limit
+    assert cost_run.dispatched == expected_calls
+
+
+@pytest.mark.parametrize("limit", [0.004, 0.01], ids=["over-budget", "within-budget"])
+def cost_limit_records_billed_usage(cost_run: CostRun) -> None:
+    assert cost_run.sample.error is None
+    usage = cost_run.sample.model_usage["mockllm/pricing-limit"]
+    assert usage.total_cost == pytest.approx(0.0047)
+    assert usage.input_tokens_cache_read == 2000
+    assert usage.input_tokens_cache_write == 500

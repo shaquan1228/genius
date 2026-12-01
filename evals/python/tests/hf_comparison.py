@@ -4,6 +4,7 @@ import json
 import runpy
 import subprocess
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -82,36 +83,35 @@ def api(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return client
 
 
-def _expected_job_inputs(name: str) -> tuple[list[str], str, str, str]:
-    return (
-        ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"],
-        "immutable-revision",
-        f"runs/{name}-run",
-        f"/source/.variants/{name}",
-    )
-
-
-def _job_inputs(api: MagicMock) -> list[tuple[list[str], str, str, str]]:
-    inputs = []
+def _submitted_jobs(api: MagicMock) -> list[dict[str, object]]:
+    jobs = []
     for call in api.run_job.call_args_list:
-        source_volume, results_volume = call.kwargs["volumes"][:2]
+        source, results = call.kwargs["volumes"][:2]
         variant = json.loads(call.kwargs["env"]["EVAL_VARIANT"])
-        inputs.append(
-            (
-                call.kwargs["command"],
-                source_volume.revision,
-                results_volume.path,
-                variant["source_dir"],
-            )
+        jobs.append(
+            {
+                "command": call.kwargs["command"],
+                "revision": source.revision,
+                "results_path": results.path,
+                "instructions": variant["source_dir"],
+            }
         )
-    return inputs
+    return jobs
 
 
 def runs_independent_jobs_with_pinned_inputs(api: MagicMock, *, tmp_path: Path) -> None:
     compare.execute(_request(), output=tmp_path, namespace="owner")
     lifecycle = [call[0] for call in api.mock_calls if call[0] in {"run_job", "wait_for_job"}]
     assert lifecycle == ["run_job", "run_job", "wait_for_job", "wait_for_job"]
-    assert _job_inputs(api) == [_expected_job_inputs("control"), _expected_job_inputs("treatment")]
+    assert _submitted_jobs(api) == [
+        {
+            "command": ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"],
+            "revision": "immutable-revision",
+            "results_path": f"runs/{name}-run",
+            "instructions": f"/source/.variants/{name}",
+        }
+        for name in ("control", "treatment")
+    ]
 
 
 def dispatch_persists_summary_without_credentials(api: MagicMock, *, tmp_path: Path) -> None:
@@ -357,38 +357,68 @@ def hosted_sources_require_committed_instruction_paths(
         source.instructions(variant, destination=tmp_path / "output", repository=tmp_path / "repo")
 
 
-@pytest.mark.parametrize(
-    ("reuse", "expected_jobs"),
-    [(False, {"plain", "concise", "detailed"}), (True, {"plain", "detailed"})],
+@dataclass(frozen=True)
+class ThreeWayRequest:
+    request: ComparisonRequest
+    expected_jobs: tuple[str, ...]
+
+
+@pytest.fixture(
+    params=[
+        pytest.param((None, ("plain", "concise", "detailed")), id="all-new"),
+        pytest.param(("saved", ("plain", "detailed")), id="reuse-concise"),
+    ]
 )
-def three_variants_share_one_execution_path(
-    api: MagicMock, *, tmp_path: Path, reuse: bool, expected_jobs: set[str]
-) -> None:
-    request = _request(("plain", "concise", "detailed"))
-    selections = list(request.variants)
-    if reuse:
-        selections[1] = selections[1].model_copy(update={"result_ref": "saved"})
-    request = request.model_copy(update={"variants": tuple(selections), "baseline": "concise"})
+def three_way(request: pytest.FixtureRequest, *, api: MagicMock) -> ThreeWayRequest:
+    saved_result, expected_jobs = request.param
+    comparison_request = _request(("plain", "concise", "detailed"))
+    plain, concise, detailed = comparison_request.variants
+    variants = (plain, concise.model_copy(update={"result_ref": saved_result}), detailed)
     api.run_job.side_effect = [
         SimpleNamespace(id="job-0"),
         SimpleNamespace(id="job-1"),
         SimpleNamespace(id="job-2"),
     ]
-    compare.execute(request, output=tmp_path, namespace="owner")
-    state = json.loads((tmp_path / "jobs.json").read_text())
-    assert (set(state["runs"]), set(state["jobs"]), api.run_job.call_count) == (
-        {"plain", "concise", "detailed"},
+    return ThreeWayRequest(
+        comparison_request.model_copy(update={"variants": variants, "baseline": "concise"}),
         expected_jobs,
-        len(expected_jobs),
     )
-    persisted = ComparisonRequest.model_validate_json((tmp_path / "request.json").read_text())
+
+
+def three_way_comparison_records_every_run_and_only_new_jobs(
+    three_way: ThreeWayRequest, *, api: MagicMock, tmp_path: Path
+) -> None:
+    compare.execute(three_way.request, output=tmp_path, namespace="owner")
+    state = json.loads((tmp_path / "jobs.json").read_text())
+    assert set(state["runs"]) == {"plain", "concise", "detailed"}
+    assert set(state["jobs"]) == set(three_way.expected_jobs)
+    assert api.run_job.call_count == len(three_way.expected_jobs)
+
+
+def three_way_comparison_persists_the_requested_baseline(
+    three_way: ThreeWayRequest, *, tmp_path: Path
+) -> None:
+    compare.execute(three_way.request, output=tmp_path, namespace="owner")
+    saved = ComparisonRequest.model_validate_json((tmp_path / "request.json").read_text())
     report = json.loads((tmp_path / "comparison.json").read_text())
-    assert (persisted.baseline, persisted.variants, report["baseline"]) == (
-        "concise",
-        request.variants,
-        "concise",
-    )
-    assert sorted(_job_inputs(api)) == list(map(_expected_job_inputs, sorted(expected_jobs)))
+    assert saved.baseline == "concise"
+    assert saved.variants == three_way.request.variants
+    assert report["baseline"] == "concise"
+
+
+def three_way_comparison_pins_inputs_for_each_new_job(
+    three_way: ThreeWayRequest, *, tmp_path: Path, api: MagicMock
+) -> None:
+    compare.execute(three_way.request, output=tmp_path, namespace="owner")
+    assert _submitted_jobs(api) == [
+        {
+            "command": ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"],
+            "revision": "immutable-revision",
+            "results_path": f"runs/{name}-run",
+            "instructions": f"/source/.variants/{name}",
+        }
+        for name in three_way.expected_jobs
+    ]
 
 
 def third_submission_failure_cancels_every_started_variant(

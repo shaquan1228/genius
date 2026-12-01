@@ -260,7 +260,8 @@ def parent_telemetry_writes_and_flushes_one_sample_line() -> None:
     assert line.endswith("\n")
     assert len(line.splitlines()) == 1
     event = json.loads(line)
-    assert (event["event"], event["case"]) == ("sample_start", "public-case")
+    assert event["event"] == "sample_start"
+    assert event["case"] == "public-case"
 
 
 def vm_telemetry_writes_and_flushes_one_ready_line() -> None:
@@ -274,7 +275,8 @@ def vm_telemetry_writes_and_flushes_one_ready_line() -> None:
     assert line.endswith("\n")
     assert len(line.splitlines()) == 1
     event = json.loads(line)
-    assert (event["event"], event["vm_id"]) == ("vm_ready", "sandbox-id")
+    assert event["event"] == "vm_ready"
+    assert event["vm_id"] == "sandbox-id"
 
 
 @pytest.mark.parametrize(

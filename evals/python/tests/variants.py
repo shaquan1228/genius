@@ -4,6 +4,7 @@ import base64
 from pathlib import Path
 
 import pytest
+from inspect_ai.dataset import Dataset
 
 from evals.python import evaluation
 from evals.python.evaluation import EvaluationSettings, VariantSettings
@@ -20,14 +21,21 @@ def selected_variant_uses_its_own_snapshot(tmp_path: Path) -> None:
         request=EvaluationSettings(model="mockllm/model", variant=variant),
     )
     (task,) = tasks
-    assert (task.name, (task.metadata or {})["profile"]) == ("treatment", "treatment")
-    mounted_contents = {
-        base64.b64decode(
-            (sample.files or {})["instructions/skills/reasoning/SKILL.md"].split(",", 1)[1]
-        )
-        for sample in task.dataset
-    }
-    assert mounted_contents == {b"The edited instructions"}
+    assert task.name == "treatment"
+    assert task.metadata is not None
+    assert task.metadata["profile"] == "treatment"
+    contents = _mounted_skill_contents(task.dataset)
+    assert contents == {b"The edited instructions"}
+
+
+def _mounted_skill_contents(samples: Dataset) -> set[bytes]:
+    contents = set()
+    for sample in samples:
+        assert sample.files is not None
+        data_uri = sample.files["instructions/skills/reasoning/SKILL.md"]
+        _, encoded = data_uri.split(",", 1)
+        contents.add(base64.b64decode(encoded))
+    return contents
 
 
 def skillless_variant_does_not_load_instructions(tmp_path: Path) -> None:

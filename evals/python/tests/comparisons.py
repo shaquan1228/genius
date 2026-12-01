@@ -152,7 +152,8 @@ def rejects_wrong_saved_variant(native_runs: Path, *, changed: Path, change: str
 def failed_trials_count_as_incorrect(changed: Path, *, change: str, indicator: str) -> None:
     _rewrite(changed, change=change)
     (trial,) = results.trials(results.read_run(changed))["small-decision"]
-    assert (trial["accuracy"], trial[indicator]) == (0, 1)
+    assert trial["accuracy"] == 0
+    assert trial[indicator] == 1
 
 
 def unrepresentable_channels_are_a_trial_indicator(changed: Path) -> None:

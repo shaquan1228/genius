@@ -59,16 +59,23 @@ def composition_uses_supplied_bytes_without_filesystem_access() -> None:
         sample = profiles.samples(profile, cases=(case,), documents=snapshot, delivery="inline")[0]
         mounted = cast(Mapping[str, str], sample.files)
         skill = base64.b64decode(mounted["instructions/skills/reasoning/SKILL.md"].split(",", 1)[1])
-        assert (
-            skill,
-            skill.decode() in str(sample.input),
-            profiles.content_hash(snapshot),
-        ) == (snapshot["instructions/skills/reasoning/SKILL.md"], True, expected_hash)
+        assert skill == snapshot["instructions/skills/reasoning/SKILL.md"]
+        assert skill.decode() in str(sample.input)
+        assert profiles.content_hash(snapshot) == expected_hash
 
 
-@pytest.mark.parametrize("deliveries", [None, ("files", "manifest")])
+@pytest.mark.parametrize(
+    ("deliveries", "task_count", "snapshot_count"),
+    [
+        pytest.param(None, 2, 2, id="baseline-and-genius"),
+        pytest.param(("files", "manifest"), 4, 1, id="shared-delivery-snapshot"),
+    ],
+)
 def evaluation_prepares_once_for_all_tasks(
     deliveries: tuple[InstructionDelivery, ...] | None,
+    *,
+    task_count: int,
+    snapshot_count: int,
 ) -> None:
     spec = evaluation_api.resolve_settings(epochs=2)
     original = datasets.load_dataset()
@@ -82,12 +89,10 @@ def evaluation_prepares_once_for_all_tasks(
     ):
         tasks = evaluation.evaluation_tasks(spec, request=request)
     hashes = {cast(Mapping[str, str], task.metadata)["instructions_sha256"] for task in tasks}
-    assert (
-        len(tasks),
-        load.call_count,
-        read.call_count,
-        len(hashes),
-    ) == (4 if deliveries else 2, 1, 1, 1 if deliveries else 2)
+    load.assert_called_once()
+    read.assert_called_once()
+    assert len(tasks) == task_count
+    assert len(hashes) == snapshot_count
 
 
 @pytest.fixture
@@ -142,13 +147,12 @@ def native_logs_keep_private_snapshots_out_and_score_each_dataset(
 ) -> None:
     with patch("evals.python.datasets._module", side_effect=AssertionError("late dataset read")):
         logs = inspect_eval(private_tasks, sandbox="local", epochs=1, **offline_options(tmp_path))
-    assert (
-        [_results(read_eval_log(str(log.location))) for log in logs],
-        [PRIVATE_SENTINEL in Path(str(log.location)).read_text() for log in logs],
-    ) == (
-        [[("external", CORRECT, CORRECT)], [("external", INCORRECT, CORRECT)]],
-        [False, False],
-    )
+    assert [_results(read_eval_log(str(log.location))) for log in logs] == [
+        [("external", CORRECT, CORRECT)],
+        [("external", INCORRECT, CORRECT)],
+    ]
+    for log in logs:
+        assert PRIVATE_SENTINEL not in Path(str(log.location)).read_text(), log.location
 
 
 def registered_scorer_remains_reconstructible_after_binding(private_tasks: list[Task]) -> None:

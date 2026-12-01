@@ -5,7 +5,8 @@ import json
 import os
 import subprocess
 from collections.abc import Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import assert_type
@@ -54,20 +55,22 @@ def hf_job_calls_evaluation_with_validated_settings(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("EVAL_COST_LIMIT", "0.25")
     before = dict(os.environ)
     with patch.object(evaluation, "evaluate", new_callable=AsyncMock, return_value=7) as execute:
-        assert run() == 7
-    request = execute.call_args.args[0]
+        exit_code = run()
+
+    assert exit_code == 7
+    (invocation,) = execute.await_args_list
+    request = invocation.args[0]
     assert isinstance(request, EvaluationSettings)
-    assert (request.sample_ids, request.deliveries, request.epochs, request.cost_limit) == (
-        ("clear-task",),
-        ("files", "manifest"),
-        2,
-        0.25,
-    )
-    assert (request.sandbox, request.instruction_root, dict(os.environ)) == (
-        "hf",
-        "/eval/instructions",
-        before,
-    )
+    expected = {
+        "sample_ids": ("clear-task",),
+        "deliveries": ("files", "manifest"),
+        "epochs": 2,
+        "cost_limit": 0.25,
+        "sandbox": "hf",
+        "instruction_root": "/eval/instructions",
+    }
+    assert request.model_dump(include=set(expected)) == expected
+    assert dict(os.environ) == before
 
 
 @pytest.mark.parametrize(
@@ -139,11 +142,14 @@ def inspect_evaluation_uses_request_without_reading_job_environment(
     assert evaluate.call_args.kwargs["sandbox"] == "local"
 
 
-@pytest.mark.parametrize("provider", ["openai", "hf-inference-providers"])
-def hf_job_runs_both_profiles(
-    provider: str, *, cached_codex_package: Mock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("EVAL_MODEL", f"{provider}/test-model")
+@pytest.fixture(params=["openai", "hf-inference-providers"])
+def hosted_provider(request: pytest.FixtureRequest) -> str:
+    return str(request.param)
+
+
+@pytest.fixture
+def hosted_eval(hosted_provider: str, *, monkeypatch: pytest.MonkeyPatch) -> Iterator[AsyncMock]:
+    monkeypatch.setenv("EVAL_MODEL", f"{hosted_provider}/test-model")
     monkeypatch.setenv("HF_TOKEN", "hf_test")
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     monkeypatch.setenv("EVAL_AGENT", "codex")
@@ -159,25 +165,35 @@ def hf_job_runs_both_profiles(
     with patch(
         "evals.python.integrations.inspect.evaluation.eval_async", return_value=logs
     ) as inspect_eval:
-        assert run() == 1
-    assert (
-        [task.name for task in inspect_eval.call_args.args[0]],
-        inspect_eval.call_args.kwargs["sandbox"],
-        inspect_eval.call_args.kwargs["epochs"],
-    ) == (["baseline", "genius"], "hf", 5)
+        yield inspect_eval
+
+
+def hf_job_returns_failure_when_logs_have_no_samples(hosted_eval: AsyncMock) -> None:
+    assert run() == 1
+
+
+def hf_job_runs_both_profiles_with_the_hosted_sandbox(
+    hosted_eval: AsyncMock, *, cached_codex_package: Mock
+) -> None:
+    run()
+    (invocation,) = hosted_eval.await_args_list
+    tasks = invocation.args[0]
+    assert [task.name for task in tasks] == ["baseline", "genius"]
+    assert invocation.kwargs["sandbox"] == "hf"
+    assert invocation.kwargs["epochs"] == 5
     cached_codex_package.assert_called_once_with("codex", version="", sandbox="hf")
-    model = inspect_eval.call_args.kwargs["model"]
-    api = model.api
-    assert _host_model_options(api) == (provider == "hf-inference-providers", False, False)
 
 
-def _host_model_options(api: object) -> tuple[bool, bool, bool | None]:
-    hf_provider = isinstance(api, HFInferenceProvidersAPI)
-    return (
-        hf_provider,
-        getattr(api, "strict_tools", False),
-        api.stream if isinstance(api, HFInferenceProvidersAPI) else False,
+def hf_job_selects_the_requested_provider(hosted_eval: AsyncMock, *, hosted_provider: str) -> None:
+    run()
+    (invocation,) = hosted_eval.await_args_list
+    model_api = invocation.kwargs["model"].api
+    assert isinstance(model_api, HFInferenceProvidersAPI) == (
+        hosted_provider == "hf-inference-providers"
     )
+    assert getattr(model_api, "strict_tools", False) is False
+    if isinstance(model_api, HFInferenceProvidersAPI):
+        assert model_api.stream is False
 
 
 @pytest.mark.parametrize("extra_body", [None, {"prompt_cache_key": "codex-session", "top_k": 5}])
@@ -242,46 +258,114 @@ def hf_job_counts_crashed_samples(
     assert summary in capsys.readouterr().out.splitlines()
 
 
-@pytest.mark.parametrize("job_exit", [0, 7])
-@pytest.mark.parametrize("working_directory", ["repository", "external"])
-def host_script_launches_job_without_exposing_key(
-    job_exit: int, *, working_directory: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@dataclass(frozen=True)
+class HostLaunch:
+    returncode: int
+    calls: list[list[str]]
+
+
+@pytest.fixture(scope="module", params=["repository", "external"])
+def launcher_cwd(
+    request: pytest.FixtureRequest, *, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    if request.param == "repository":
+        return REPO_ROOT
+    return tmp_path_factory.mktemp("external-cwd")
+
+
+@pytest.fixture(scope="module", params=[0, 7], ids=["job-succeeds", "job-fails"])
+def job_exit(request: pytest.FixtureRequest) -> int:
+    return int(request.param)
+
+
+@pytest.fixture(scope="module")
+def recorded_launch(
+    launcher_cwd: Path, *, job_exit: int, tmp_path_factory: pytest.TempPathFactory
+) -> HostLaunch:
+    tmp_path = tmp_path_factory.mktemp("host-launch")
+    calls = tmp_path / "uvx.jsonl"
     launcher = tmp_path / "uvx"
     launcher.write_text(
-        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HF_CALLS"\n'
-        f'case "$*" in *"hf jobs run"*) exit {job_exit} ;; esac\n'
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "with open(os.environ['HF_CALLS'], 'a') as log:\n"
+        "    print(json.dumps(sys.argv[1:]), file=log)\n"
+        f"if sys.argv[4:6] == ['jobs', 'run']:\n    sys.exit({job_exit})\n"
     )
     launcher.chmod(0o755)
-    calls = tmp_path / "calls.txt"
-    monkeypatch.setenv("HF_CALLS", str(calls))
-    monkeypatch.setenv("HF_NAMESPACE", "example")
-    monkeypatch.setenv("EVAL_MODEL", "openai/test-model")
-    monkeypatch.setenv("OPENAI_API_KEY", "private-test-key")
-    monkeypatch.setenv("EVAL_VERSION", "test-pinned-version")
-    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
-    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
-
+    environment = os.environ | {
+        "HF_CALLS": str(calls),
+        "HF_NAMESPACE": "example",
+        "EVAL_MODEL": "openai/test-model",
+        "OPENAI_API_KEY": "private-test-key",
+        "EVAL_VERSION": "test-pinned-version",
+        "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1",
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+    }
     result = subprocess.run(
         ["bash", str(REPO_ROOT / "evals/bin/huggingface-run")],
-        cwd={"repository": REPO_ROOT, "external": tmp_path}[working_directory],
-        env=os.environ.copy(),
+        cwd=launcher_cwd,
+        env=environment,
         capture_output=True,
         check=False,
     )
-    commands = calls.read_text()
-    assert (result.returncode, commands.count("--from huggingface_hub==2.2.0 hf")) == (job_exit, 4)
-    assert (
-        "hf://datasets/example/genius-evals-" in commands,
-        "hf://buckets/example/genius-eval-results:/results:rw" in commands,
-        "bash /source/evals/scripts/huggingface-bootstrap.sh" in commands,
-        "--repo-type dataset --commit-message Immutable Genius evaluation source" in commands,
-    ) == (True, True, True, True)
-    assert (
-        "private-test-key" in commands,
-        "--env EVAL_VERSION=test-pinned-version" in commands,
-        "--detach" in commands,
-    ) == (False, True, False)
+    return HostLaunch(
+        returncode=result.returncode,
+        calls=[json.loads(line) for line in calls.read_text().splitlines()],
+    )
+
+
+def host_script_propagates_job_exit_status(recorded_launch: HostLaunch, *, job_exit: int) -> None:
+    assert recorded_launch.returncode == job_exit
+
+
+def host_script_uses_the_pinned_cli_for_each_operation(
+    recorded_launch: HostLaunch,
+) -> None:
+    assert len(recorded_launch.calls) == 4
+    for arguments in recorded_launch.calls:
+        assert arguments[:3] == ["--from", "huggingface_hub==2.2.0", "hf"]
+
+
+def host_script_uploads_an_immutable_dataset_snapshot(
+    recorded_launch: HostLaunch,
+) -> None:
+    upload = recorded_launch.calls[2]
+    source_repo = upload[4]
+    assert source_repo.startswith("example/genius-evals-")
+    assert upload[3] == "upload"
+    assert upload[-4:] == [
+        "--repo-type",
+        "dataset",
+        "--commit-message",
+        "Immutable Genius evaluation source",
+    ]
+
+
+def host_script_mounts_source_read_only_and_results_writable(recorded_launch: HostLaunch) -> None:
+    _, _, upload, job = recorded_launch.calls
+    source_repo = upload[4]
+    volumes = [value for flag, value in pairwise(job) if flag == "--volume"]
+    assert volumes == [
+        f"hf://datasets/{source_repo}:/source:ro",
+        "hf://buckets/example/genius-eval-results:/results:rw",
+    ]
+
+
+def host_script_runs_the_bootstrap_with_the_configured_version(
+    recorded_launch: HostLaunch,
+) -> None:
+    job = recorded_launch.calls[-1]
+    assert job[-2:] == ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"]
+    assert ("--env", "EVAL_VERSION=test-pinned-version") in pairwise(job)
+    assert "--detach" not in job
+
+
+def host_script_never_exposes_the_provider_key(
+    recorded_launch: HostLaunch,
+) -> None:
+    for arguments in recorded_launch.calls:
+        assert "private-test-key" not in " ".join(arguments)
 
 
 def host_script_uses_hf_model_without_provider_key(
@@ -307,10 +391,8 @@ def host_script_uses_hf_model_without_provider_key(
     )
     assert result.returncode == 0, result.stderr.decode()
     commands = calls.read_text()
-    assert (
-        "--secrets HF_TOKEN --env EVAL_AGENT=codex" in commands,
-        "--env EVAL_MODEL=hf-inference-providers/openai/gpt-oss-20b:nscale" in commands,
-    ) == (True, True)
+    assert "--secrets HF_TOKEN --env EVAL_AGENT=codex" in commands
+    assert "--env EVAL_MODEL=hf-inference-providers/openai/gpt-oss-20b:nscale" in commands
     assert "OPENAI_API_KEY" not in commands
 
 
@@ -334,17 +416,16 @@ def host_script_rejects_empty_provider_key(
         capture_output=True,
         check=False,
     )
-    assert (result.returncode, calls.exists()) == (2, False)
+    assert result.returncode == 2
+    assert not calls.exists()
     assert b"Set OPENAI_API_KEY" in result.stderr
 
 
 def hf_inference_provider_initializes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HF_TOKEN", "hf_test")
     model = get_model("genius-hf/openai/gpt-oss-20b:nscale")
-    assert (model.name, model.api.canonical_name()) == (
-        "openai/gpt-oss-20b:nscale",
-        "openai/gpt-oss-20b",
-    )
+    assert model.name == "openai/gpt-oss-20b:nscale"
+    assert model.api.canonical_name() == "openai/gpt-oss-20b"
 
 
 @pytest.mark.parametrize(("value", "expected"), [("3", 3), ("", None), (None, None)])
@@ -378,10 +459,8 @@ def hf_epoch_override_is_shared_with_tasks(monkeypatch: pytest.MonkeyPatch) -> N
     ):
         assert run() == 1
     tasks = inspect_eval.call_args.args[0]
-    assert ([task.epochs for task in tasks], inspect_eval.call_args.kwargs["epochs"]) == (
-        [3, 3],
-        3,
-    )
+    assert [task.epochs for task in tasks] == [3, 3]
+    assert inspect_eval.call_args.kwargs["epochs"] == 3
 
 
 @pytest.mark.parametrize("value", ["[]", '["x", "x"]', "[1]", '"x"', "invalid"])

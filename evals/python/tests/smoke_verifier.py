@@ -54,7 +54,8 @@ def private_checker_classifies_candidate_behavior(
 def child_does_not_receive_outer_completion_marker(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GENIUS_VERIFIER_MARKER", "outer-private-marker")
     result = verifier.run("import os\nprint('GENIUS_VERIFIER_MARKER' in os.environ)")
-    assert (result.returncode, result.stdout) == (0, "False\n")
+    assert result.returncode == 0
+    assert result.stdout == "False\n"
 
 
 @pytest.mark.parametrize("failure", [None, RuntimeError("checker failed")])

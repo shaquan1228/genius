@@ -167,14 +167,12 @@ def crashed_agent_is_scored_on_its_workspace(
     log = inspect_eval(
         [baseline(agent="codex")], sandbox="local", epochs=1, **offline_options(tmp_path)
     )[0]
-    assert (log.status, _results(log)) == (
-        "success",
-        sorted(
-            [
-                *((case, untouched(case), CORRECT) for case in FILE_CASES),
-                *((case, INCORRECT, CORRECT) for case in ANSWER_CASES),
-            ]
-        ),
+    assert log.status == "success"
+    assert _results(log) == sorted(
+        [
+            *((case, untouched(case), CORRECT) for case in FILE_CASES),
+            *((case, INCORRECT, CORRECT) for case in ANSWER_CASES),
+        ]
     )
     crash = f"Agent process crashed: {message}"
     assert {str(sample.id): _crash_evidence(sample) for sample in log.samples or []} == {

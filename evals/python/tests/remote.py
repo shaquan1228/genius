@@ -75,19 +75,23 @@ def setup_failure_kills_sandbox(failure: str, *, client: Mock) -> None:
     client.close.assert_called_once_with()
 
 
-@pytest.mark.parametrize(("code", "expected"), [(0, 0), (7, 7), (None, 1)])
-def exec(code: int | None, *, expected: int, client: Mock) -> None:
+@pytest.mark.parametrize(
+    ("code", "expected", "success"),
+    [(0, 0, True), (7, 7, False), (None, 1, False)],
+    ids=["success", "nonzero-exit", "missing-exit-code"],
+)
+def exec_reports_remote_exit_status(
+    code: int | None, *, expected: int, success: bool, client: Mock
+) -> None:
     client.run.return_value = _result(code)
     completion = asyncio.run(
         _adapter().exec(
             ["python", "-V"], input="hello", cwd="workspace", env={"KEY": "value"}, timeout=3
         )
     )
-    assert (completion.returncode, completion.success, completion.stdout) == (
-        expected,
-        expected == 0,
-        "done",
-    )
+    assert completion.returncode == expected
+    assert completion.success is success
+    assert completion.stdout == "done"
     assert client.run.call_args.kwargs == {
         "shell": False,
         "stdin": "hello",
@@ -127,10 +131,8 @@ def binary_stdin(contents: bytes, *, client: Mock, tmp_path: Path) -> None:
             input=contents,
         )
     )
-    assert (completion.returncode, completion.stdout) == (
-        7,
-        contents.hex() + "\nliteral ; $HOME '\n",
-    )
+    assert completion.returncode == 7
+    assert completion.stdout == contents.hex() + "\nliteral ; $HOME '\n"
     file = client.files.write.call_args.args[0]
     client.files.delete.assert_called_once_with(file)
     assert client.run.call_args.kwargs["stdin"] is None
