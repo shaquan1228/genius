@@ -126,17 +126,17 @@ def terminating_checker_reaps_candidate_child(tmp_path: Path) -> None:
         text=True,
         env={**os.environ, "GENIUS_VERIFIER_MARKER": "outer"},
     ) as process:
-        child_pid = None
         try:
             with pytest.raises(subprocess.TimeoutExpired):
                 process.communicate(input=checks, timeout=0.1)
             child_pid = _wait_for_pid(pidfile)
-            process.terminate()
-            process.wait(timeout=5)
-            with pytest.raises(ProcessLookupError):
-                os.kill(child_pid, 0)
-        finally:
-            process.kill()
-            if child_pid is not None:
+            try:
+                process.terminate()
+                process.wait(timeout=5)
+                with pytest.raises(ProcessLookupError):
+                    os.kill(child_pid, 0)
+            finally:
                 with suppress(ProcessLookupError):
                     os.kill(child_pid, signal.SIGKILL)
+        finally:
+            process.terminate()
