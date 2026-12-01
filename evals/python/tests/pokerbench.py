@@ -28,7 +28,7 @@ def declarations_assign_stable_ids_and_instruct_json_output() -> None:
     assert first.skill == "reasoning"
 
 
-def answer_declarations_keep_labels_in_rubric_and_reference() -> None:
+def answer_rubric_expects_the_annotated_action() -> None:
     data = _data({"instruction": "Scenario", "output": "call"})
     (record,) = pokerbench.declarations(
         split="preflop", data=data, sha256=hashlib.sha256(data).hexdigest(), count=1
@@ -50,9 +50,10 @@ def answer_references_keep_the_annotated_action() -> None:
 def declarations_assign_ids_deterministically() -> None:
     data = _data({"instruction": "Scenario", "output": "check"})
     digest = hashlib.sha256(data).hexdigest()
-    first = pokerbench.declarations(split="preflop", data=data, sha256=digest, count=1)
-    second = pokerbench.declarations(split="preflop", data=data, sha256=digest, count=1)
-    assert tuple(record.task.id for record in first) == tuple(record.task.id for record in second)
+    for _ in range(2):
+        records = pokerbench.declarations(split="preflop", data=data, sha256=digest, count=1)
+        ids = tuple(record.task.id for record in records)
+        assert ids == ("preflop-0000",)
 
 
 def public_projection_omits_private_answer_text() -> None:
@@ -76,14 +77,17 @@ def public_projection_omits_private_answer_fields() -> None:
     assert not hasattr(public, "reference")
 
 
-def declarations_reject_checksum_and_count_mismatches() -> None:
+def declarations_reject_a_mismatched_checksum() -> None:
     data = _data({"instruction": "Scenario", "output": "check"})
-    with pytest.raises(ValueError, match="checksum"):
+    with pytest.raises(ValueError, match="PokerBench test split checksum mismatch"):
         pokerbench.declarations(split="postflop", data=data, sha256="0" * 64, count=1)
-    with pytest.raises(ValueError, match="count"):
-        pokerbench.declarations(
-            split="postflop", data=data, sha256=hashlib.sha256(data).hexdigest(), count=2
-        )
+
+
+def declarations_reject_a_mismatched_row_count() -> None:
+    data = _data({"instruction": "Scenario", "output": "check"})
+    digest = hashlib.sha256(data).hexdigest()
+    with pytest.raises(ValueError, match="PokerBench test split row count mismatch"):
+        pokerbench.declarations(split="postflop", data=data, sha256=digest, count=2)
 
 
 def postflop_declarations_use_postflop_ids() -> None:
@@ -94,19 +98,27 @@ def postflop_declarations_use_postflop_ids() -> None:
     assert record.task.id == "postflop-00000"
 
 
-def declarations_reject_invalid_json_records() -> None:
-    with pytest.raises((ValueError, ValidationError)):
-        pokerbench.declarations(
-            split="preflop",
-            data=b"not-json",
-            sha256=hashlib.sha256(b"not-json").hexdigest(),
-            count=1,
-        )
-    data = _data({"instruction": "Scenario", "output": 7})
-    with pytest.raises(ValidationError):
-        pokerbench.declarations(
-            split="preflop", data=data, sha256=hashlib.sha256(data).hexdigest(), count=1
-        )
+@pytest.mark.parametrize(
+    ("data", "location", "error_type"),
+    [
+        pytest.param(b"not-json", (), "json_invalid", id="malformed-json"),
+        pytest.param(
+            _data({"instruction": "Scenario", "output": 7}),
+            (0, "output"),
+            "string_type",
+            id="non-string-output",
+        ),
+    ],
+)
+def declarations_identify_invalid_input(
+    data: bytes, *, location: tuple[int | str, ...], error_type: str
+) -> None:
+    digest = hashlib.sha256(data).hexdigest()
+    with pytest.raises(ValidationError) as refusal:
+        pokerbench.declarations(split="preflop", data=data, sha256=digest, count=1)
+
+    errors = [(error["loc"], error["type"]) for error in refusal.value.errors()]
+    assert errors == [(location, error_type)]
 
 
 def dataset_metadata_pins_both_test_splits() -> None:
@@ -146,16 +158,13 @@ def cases_load_both_splits_through_the_dataset_loader(
             "postflop.json", hashlib.sha256(postflop).hexdigest(), 1, 5
         ),
     }
-    paths = {}
-    for source, data in zip(sources.values(), (preflop, postflop), strict=True):
-        path = tmp_path / source.filename
-        path.write_bytes(data)
-        paths[source.filename] = path
+    (tmp_path / "preflop.json").write_bytes(preflop)
+    (tmp_path / "postflop.json").write_bytes(postflop)
     downloads: list[tuple[str, str, str, str]] = []
 
     def download(*, repo_id: str, filename: str, repo_type: str, revision: str) -> str:
         downloads.append((repo_id, filename, repo_type, revision))
-        return str(paths[filename])
+        return str(tmp_path / filename)
 
     monkeypatch.setattr(pokerbench, "_SPLITS", sources)
     monkeypatch.setattr(pokerbench, "hf_hub_download", download)
@@ -177,6 +186,11 @@ def cases_load_both_splits_through_the_dataset_loader(
         datasets.clear_cache()
     assert tuple(dataset.records) == ("preflop-0000", "postflop-00000")
     assert downloads == [
-        ("RZ412/PokerBench", "preflop.json", "dataset", pokerbench.REVISION),
-        ("RZ412/PokerBench", "postflop.json", "dataset", pokerbench.REVISION),
+        ("RZ412/PokerBench", "preflop.json", "dataset", "7ac61f961c81a50fc0f667820b2fb0e432dfec0d"),
+        (
+            "RZ412/PokerBench",
+            "postflop.json",
+            "dataset",
+            "7ac61f961c81a50fc0f667820b2fb0e432dfec0d",
+        ),
     ]
