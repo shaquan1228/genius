@@ -58,8 +58,11 @@ def public_projection_contains_no_private_material() -> None:
     cases = datasets.list_cases()
     assert cases
     for case in cases:
-        assert isinstance(case, Case)
-        assert (hasattr(case, "reference"), hasattr(case, "criterion")) == (False, False)
+        assert (isinstance(case, Case), hasattr(case, "reference"), hasattr(case, "criterion")) == (
+            True,
+            False,
+            False,
+        )
         assert "verifier.py" not in {artifact.path: artifact.contents for artifact in case.files}
 
 

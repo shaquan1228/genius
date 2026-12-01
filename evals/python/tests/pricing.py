@@ -159,17 +159,14 @@ def native_cost_limit_records_usage_and_blocks_next_tool(
     )
 
     logs = asyncio.run(eval_async(task, model=model, log_dir=str(tmp_path), ctl_server=False))
-    assert logs[0].status == "success"
-    samples = logs[0].samples
-    assert samples is not None
-    assert len(samples) == 1
-    sample = samples[0]
-    observed_limit = sample.limit.type if sample.limit else None
-    assert observed_limit == reason
-    assert sample.error is None
+    (log,) = logs
+    assert (log.status, dispatched) == ("success", expected_calls)
+    (sample,) = log.samples or []
+    observed_limit = getattr(sample.limit, "type", None)
+    assert (observed_limit, sample.error) == (reason, None)
     usage = sample.model_usage[str(model)]
-    assert usage.total_cost == pytest.approx(0.0047)
-    assert usage.input_tokens_cache_read == 2000
-    assert usage.input_tokens_cache_write == 500
-
-    assert dispatched == expected_calls
+    assert {
+        "dollars": usage.total_cost,
+        "cache_read": usage.input_tokens_cache_read,
+        "cache_write": usage.input_tokens_cache_write,
+    } == {"dollars": pytest.approx(0.0047), "cache_read": 2000, "cache_write": 500}

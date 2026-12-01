@@ -82,18 +82,40 @@ def api(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return client
 
 
+def _expected_job_inputs(name: str) -> tuple[list[str], str, str, str]:
+    return (
+        ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"],
+        "immutable-revision",
+        f"runs/{name}-run",
+        f"/source/.variants/{name}",
+    )
+
+
+def _job_inputs(api: MagicMock) -> list[tuple[list[str], str, str, str]]:
+    inputs = []
+    for call in api.run_job.call_args_list:
+        source_volume, results_volume = call.kwargs["volumes"][:2]
+        variant = json.loads(call.kwargs["env"]["EVAL_VARIANT"])
+        inputs.append(
+            (
+                call.kwargs["command"],
+                source_volume.revision,
+                results_volume.path,
+                variant["source_dir"],
+            )
+        )
+    return inputs
+
+
 def runs_independent_jobs_with_pinned_inputs(api: MagicMock, *, tmp_path: Path) -> None:
     compare.execute(_request(), output=tmp_path, namespace="owner")
-    assert api.run_job.call_count == 2
-    calls = [call[0] for call in api.mock_calls]
-    assert calls.index("wait_for_job") > max(i for i, name in enumerate(calls) if name == "run_job")
-    for call in api.run_job.call_args_list:
-        assert call.kwargs["command"] == ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"]
-        source_volume, results_volume = call.kwargs["volumes"][:2]
-        assert source_volume.revision == "immutable-revision"
-        assert results_volume.path.startswith("runs/")
-        variant = json.loads(call.kwargs["env"]["EVAL_VARIANT"])
-        assert variant["source_dir"].startswith("/source/.variants/")
+    lifecycle = [call[0] for call in api.mock_calls if call[0] in {"run_job", "wait_for_job"}]
+    assert lifecycle == ["run_job", "run_job", "wait_for_job", "wait_for_job"]
+    assert _job_inputs(api) == [_expected_job_inputs("control"), _expected_job_inputs("treatment")]
+
+
+def dispatch_persists_summary_without_credentials(api: MagicMock, *, tmp_path: Path) -> None:
+    compare.execute(_request(), output=tmp_path, namespace="owner")
     assert "private-token" not in (tmp_path / "jobs.json").read_text()
     assert (tmp_path / "summary.md").read_text() == "summary"
 
@@ -360,15 +382,13 @@ def three_variants_share_one_execution_path(
         len(expected_jobs),
     )
     persisted = ComparisonRequest.model_validate_json((tmp_path / "request.json").read_text())
-    assert (persisted.baseline, persisted.variants) == ("concise", request.variants)
-    assert json.loads((tmp_path / "comparison.json").read_text())["baseline"] == "concise"
-    for call in api.run_job.call_args_list:
-        assert call.kwargs["command"] == ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"]
-        source_volume, results_volume = call.kwargs["volumes"][:2]
-        assert source_volume.revision == "immutable-revision"
-        assert results_volume.path.startswith("runs/")
-        variant = json.loads(call.kwargs["env"]["EVAL_VARIANT"])
-        assert variant["source_dir"].startswith("/source/.variants/")
+    report = json.loads((tmp_path / "comparison.json").read_text())
+    assert (persisted.baseline, persisted.variants, report["baseline"]) == (
+        "concise",
+        request.variants,
+        "concise",
+    )
+    assert sorted(_job_inputs(api)) == list(map(_expected_job_inputs, sorted(expected_jobs)))
 
 
 def third_submission_failure_cancels_every_started_variant(

@@ -167,12 +167,17 @@ def hf_job_runs_both_profiles(
     ) == (["baseline", "genius"], "hf", 5)
     cached_codex_package.assert_called_once_with("codex", version="", sandbox="hf")
     model = inspect_eval.call_args.kwargs["model"]
-    assert (
-        isinstance(model.api, HFInferenceProvidersAPI),
-        getattr(model.api, "strict_tools", False),
-    ) == (provider == "hf-inference-providers", False)
-    if isinstance(model.api, HFInferenceProvidersAPI):
-        assert model.api.stream is False
+    api = model.api
+    assert _host_model_options(api) == (provider == "hf-inference-providers", False, False)
+
+
+def _host_model_options(api: object) -> tuple[bool, bool, bool | None]:
+    hf_provider = isinstance(api, HFInferenceProvidersAPI)
+    return (
+        hf_provider,
+        getattr(api, "strict_tools", False),
+        api.stream if isinstance(api, HFInferenceProvidersAPI) else False,
+    )
 
 
 @pytest.mark.parametrize("extra_body", [None, {"prompt_cache_key": "codex-session", "top_k": 5}])

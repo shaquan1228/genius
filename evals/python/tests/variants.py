@@ -19,15 +19,15 @@ def selected_variant_uses_its_own_snapshot(tmp_path: Path) -> None:
         evaluation.resolve_settings(epochs=2),
         request=EvaluationSettings(model="mockllm/model", variant=variant),
     )
-    assert [task.name for task in tasks] == ["treatment"]
-    assert tasks[0].metadata is not None
-    assert tasks[0].metadata["profile"] == "treatment"
-    assert len(tasks[0].dataset) > 0
-    for sample in tasks[0].dataset:
-        assert sample.files is not None
-        mounted = sample.files["instructions/skills/reasoning/SKILL.md"]
-        assert isinstance(mounted, str)
-        assert base64.b64decode(mounted.split(",", 1)[1]) == b"The edited instructions"
+    (task,) = tasks
+    assert (task.name, (task.metadata or {})["profile"]) == ("treatment", "treatment")
+    mounted_contents = {
+        base64.b64decode(
+            (sample.files or {})["instructions/skills/reasoning/SKILL.md"].split(",", 1)[1]
+        )
+        for sample in task.dataset
+    }
+    assert mounted_contents == {b"The edited instructions"}
 
 
 def skillless_variant_does_not_load_instructions(tmp_path: Path) -> None:

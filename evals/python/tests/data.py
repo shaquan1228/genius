@@ -62,9 +62,13 @@ def generated_paths_are_validated(path: str) -> None:
         _copy_case(declaration, fixture=[SourceFile(path=path, contents="bad")])
 
 
-def profiles_share_fixture_files() -> None:
+def genius_profile_matches_the_experiment_treatment() -> None:
     spec = evaluation.resolve_settings()
     assert load_profile("genius", spec=spec).name == spec.profiles[1].name
+
+
+def profiles_share_fixture_files() -> None:
+    spec = evaluation.resolve_settings()
     documents = profiles.load_documents(spec)
     case = public_case("clear-task")
     files = {}
@@ -73,8 +77,8 @@ def profiles_share_fixture_files() -> None:
         (sample,) = profiles.samples(profile, cases=(case,), documents=documents)
         files[name] = cast(Mapping[str, str], sample.files)
     assert "workspace/receipt.py" in files["baseline"]
-    for path, contents in files["baseline"].items():
-        assert files["genius"][path] == contents
+    shared = {path: files["genius"][path] for path in files["baseline"]}
+    assert shared == files["baseline"]
 
 
 @pytest.mark.parametrize(("name", "expected"), [("baseline", False), ("genius", True)])

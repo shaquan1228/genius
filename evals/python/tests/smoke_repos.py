@@ -16,10 +16,6 @@ def _fixture(task: Task) -> dict[str, str]:
     return {file.path: file.contents for file in task.fixture}
 
 
-def _reference(task: Task) -> dict[str, str]:
-    return {file.path: file.contents for file in task.reference.edits}
-
-
 def smoke_holds_six_improve_cases_with_a_shipped_skill() -> None:
     assert len(TASKS) == 6
     assert set(TASKS) <= set(datasets.load_dataset().records)
@@ -147,6 +143,16 @@ CONTROLS = [
 ]
 
 
+def _edited_files(task: Task, *, original: dict[str, str], control: Control) -> dict[str, str]:
+    files = original | (
+        {edit.path: edit.contents for edit in task.reference.edits} if control.on_reference else {}
+    )
+    for path, old, new in control.edits:
+        assert old in files[path], (path, old)
+        files[path] = files[path].replace(old, new, 1)
+    return files
+
+
 @pytest.mark.parametrize(
     "control",
     [
@@ -167,10 +173,7 @@ def repository_grades_correctness_and_edit_scope(
 ) -> None:
     task = TASKS[control.case_id]
     original = _fixture(task)
-    files = original | (_reference(task) if control.on_reference else {})
-    for path, old, new in control.edits:
-        assert old in files[path], (path, old)
-        files[path] = files[path].replace(old, new, 1)
+    files = _edited_files(task, original=original, control=control)
     for name, contents in files.items():
         asyncio.run(candidate.write_file(f"workspace/{name}", contents.encode()))
     verified = asyncio.run(

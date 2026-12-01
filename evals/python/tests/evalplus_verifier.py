@@ -206,19 +206,19 @@ def evaluate_preserves_upstream_evidence(
     (tmp_path / "solution.py").write_text("def identity(x):\n    return x\n")
     evidence = driver.evaluate(_payload())
     assert evidence["status"] == "passed", evidence["detail"]
-    assert evidence["metadata"]["dataset"] == benchmark_info()
-    assert evidence["metadata"]["task_id"] == "HumanEval/0"
-    assert (
-        json.loads(evidence["detail"])
-        == evidence["metadata"]["phases"]
-        == {"base": "pass", "plus": "pass"}
-    )
     metadata = evidence["metadata"]
-    assert metadata["test_counts"] == {"base": 1, "plus": 1}
-    assert metadata["python_version"] == sys.version
-    assert metadata["runtime"] == {
+    assert json.loads(evidence["detail"]) == metadata["phases"] == {"base": "pass", "plus": "pass"}
+    expected_runtime = {
         name: importlib.metadata.version(name) for name in ("evalplus", "numpy", "psutil")
     }
+    expected = {
+        "dataset": benchmark_info(),
+        "task_id": "HumanEval/0",
+        "test_counts": {"base": 1, "plus": 1},
+        "python_version": sys.version,
+        "runtime": expected_runtime,
+    }
+    assert {key: metadata[key] for key in expected} == expected
 
 
 def syntax_error_retains_provenance(*, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

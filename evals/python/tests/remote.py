@@ -314,8 +314,7 @@ def prepared_runtime_validation(
     }
     client.close.assert_called_once_with()
     setup = client.run.call_args.args[0][2]
-    assert "apt-get" not in setup
-    assert "command -v" in setup
+    assert ("apt-get" in setup, "command -v" in setup) == (False, True)
 
 
 def cleanup_failure_closes_client(client: Mock) -> None:

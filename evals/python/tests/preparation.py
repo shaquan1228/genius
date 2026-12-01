@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 import pytest
 from inspect_ai import Task
-from inspect_ai.log import read_eval_log
+from inspect_ai import eval as inspect_eval
+from inspect_ai.log import EvalLog, read_eval_log
 from inspect_ai.scorer import CORRECT, INCORRECT
 from inspect_ai.scorer._scorer import scorer_create
 from inspect_ai.solver import generate
@@ -21,7 +22,7 @@ from evals.python.evaluation import EvaluationSettings, InstructionDelivery
 from evals.python.integrations.inspect import evaluation, profiles, scoring
 from evals.python.integrations.inspect.tasks import build_task
 from evals.python.tests.declarations import _copy_case, _declaration
-from evals.python.tests.support import offline_run as _offline_run
+from evals.python.tests.support import offline_options
 from evals.python.tests.support import results as _results
 
 PRIVATE_SENTINEL = "PRIVATE_DATASET_SNAPSHOT_7bb284"
@@ -140,7 +141,7 @@ def native_logs_keep_private_snapshots_out_and_score_each_dataset(
     private_tasks: list[Task], *, tmp_path: Path
 ) -> None:
     with patch("evals.python.datasets._module", side_effect=AssertionError("late dataset read")):
-        logs = _offline_run(private_tasks, mode=None, directory=tmp_path)
+        logs = inspect_eval(private_tasks, sandbox="local", epochs=1, **offline_options(tmp_path))
     assert (
         [_results(read_eval_log(str(log.location))) for log in logs],
         [PRIVATE_SENTINEL in Path(str(log.location)).read_text() for log in logs],
@@ -197,13 +198,15 @@ def native_profiles_share_fingerprinted_codex_guidance(
         )
         for profile in spec.profiles
     ]
-    logs = _offline_run(tasks, mode=None, directory=tmp_path)
+    logs = inspect_eval(tasks, sandbox="local", epochs=1, **offline_options(tmp_path))
     digest = sha256(guidance.encode()).hexdigest()
-    assert seen == [guidance, guidance]
-    assert [call.kwargs["system_prompt"] for call in factory.call_args_list] == seen
-    assert len(logs) == 2
-    for log in logs:
-        native = read_eval_log(str(log.location))
-        assert native.eval.metadata is not None
-        assert native.eval.metadata["agent_system_prompt_sha256"] == digest
-        assert native.status == "success"
+    factory_prompts = [call.kwargs["system_prompt"] for call in factory.call_args_list]
+    assert factory_prompts == seen == [guidance, guidance]
+    summaries = list(map(_saved_guidance, logs))
+    assert summaries == [("success", digest), ("success", digest)]
+
+
+def _saved_guidance(log: EvalLog) -> tuple[str, object]:
+    saved = read_eval_log(str(log.location))
+    assert saved.eval.metadata is not None
+    return saved.status, saved.eval.metadata["agent_system_prompt_sha256"]

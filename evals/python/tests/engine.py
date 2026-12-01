@@ -7,25 +7,24 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
-from inspect_ai.log import read_eval_log
+from inspect_ai import eval as inspect_eval
+from inspect_ai.log import EvalLog, read_eval_log, read_eval_log_sample
 from inspect_ai.scorer import CORRECT, INCORRECT
 from kernel import Verification
 
 from evals.python.integrations.inspect.agents import AGENT_REGISTRY
 from evals.python.integrations.inspect.tasks import baseline, genius
-from evals.python.tests.scenarios import Mode
+from evals.python.tests.scenarios import Mode, scripted
 from evals.python.tests.scenarios import crashing as _crashing
 from evals.python.tests.support import (
     ANSWER_CASES,
     FILE_CASES,
     SMOKE,
+    offline_options,
     untouched,
 )
 from evals.python.tests.support import (
     crash_evidence as _crash_evidence,
-)
-from evals.python.tests.support import (
-    offline_run as _offline_run,
 )
 from evals.python.tests.support import (
     results as _results,
@@ -33,41 +32,82 @@ from evals.python.tests.support import (
 from evals.python.verification import VerificationResult
 
 
-def complete_suite_repeats_and_saves_logs(tmp_path: Path) -> None:
-    logs = _offline_run([baseline(), genius()], mode="pass", directory=tmp_path, epochs=2)
+@pytest.fixture(scope="module")
+def repeated_logs(tmp_path_factory: pytest.TempPathFactory) -> list[EvalLog]:
+    tmp_path = tmp_path_factory.mktemp("repeated-run")
+    return inspect_eval(
+        [baseline(), genius()],
+        solver=scripted("pass"),
+        sandbox="local",
+        epochs=2,
+        **offline_options(tmp_path),
+    )
+
+
+def complete_suite_scores_every_case_twice(repeated_logs: list[EvalLog]) -> None:
     expected = [(case, CORRECT, CORRECT) for case in SMOKE] * 2
-    assert [(log.status, sorted(_results(log))) for log in logs] == [
+    assert [(log.status, sorted(_results(log))) for log in repeated_logs] == [
         ("success", sorted(expected))
     ] * 2
-    saved = read_eval_log(str(logs[0].location))
-    assert saved.results is not None
-    assert {score.name for score in saved.results.scores} == {"correctness", "scope"}
-    assert saved.status == "success"
-    assert saved.samples is not None
-    assert len(saved.samples) == len(expected)
-    assert set(saved.stats.model_usage) == {"mockllm/model"}
-    sample = next(sample for sample in saved.samples if sample.id == "small-decision")
+
+
+def saved_log_retains_scores_and_model_usage(repeated_logs: list[EvalLog]) -> None:
+    saved = read_eval_log(str(repeated_logs[0].location))
+    assert _saved_summary(saved) == {
+        "scores": {"correctness", "scope"},
+        "status": "success",
+        "samples": len(SMOKE) * 2,
+        "models": {"mockllm/model"},
+    }
+
+
+def saved_log_explains_the_answer_judgment(repeated_logs: list[EvalLog]) -> None:
+    sample = read_eval_log_sample(str(repeated_logs[0].location), id="small-decision")
     assert sample.scores is not None
     metadata = sample.scores["evaluation"].metadata
     assert metadata is not None
-    assert metadata["assessment"]["checks"]["correctness"]["checks"]["choice"] == {
+    checks = metadata["assessment"]["checks"]["correctness"]["checks"]
+    assert checks["choice"] == {
         "passed": True,
         "predicate": {"kind": "equals", "path": ["response", "choice"], "expected": "B"},
         "observed": "B",
     }
-    assert metadata["assessment"]["checks"]["correctness"]["checks"]["text"]["passed"] is True
+    assert checks["text"]["passed"] is True
+
+
+def _saved_summary(log: EvalLog) -> dict[str, object]:
+    assert log.results is not None
+    assert log.samples is not None
+    return {
+        "scores": {score.name for score in log.results.scores},
+        "status": log.status,
+        "samples": len(log.samples),
+        "models": set(log.stats.model_usage),
+    }
 
 
 @pytest.mark.parametrize("mode", ["extra", "committed-extra", "instructions", "tampered-checks"])
 def scope_rejects_extra_committed_and_instruction_edits(*, mode: Mode, tmp_path: Path) -> None:
-    logs = _offline_run([baseline(), genius()], mode=mode, directory=tmp_path)
+    logs = inspect_eval(
+        [baseline(), genius()],
+        solver=scripted(mode),
+        sandbox="local",
+        epochs=1,
+        **offline_options(tmp_path),
+    )
     assert [[scope for _, _, scope in _results(log)] for log in logs] == [
         [INCORRECT] * len(SMOKE)
     ] * 2
 
 
 def untouched_seeded_bugs_fail(tmp_path: Path) -> None:
-    log = _offline_run([baseline()], mode="untouched", directory=tmp_path)[0]
+    log = inspect_eval(
+        [baseline()],
+        solver=scripted("untouched"),
+        sandbox="local",
+        epochs=1,
+        **offline_options(tmp_path),
+    )[0]
     assert _results(log) == sorted(
         [
             *((case, untouched(case), CORRECT) for case in FILE_CASES),
@@ -77,7 +117,13 @@ def untouched_seeded_bugs_fail(tmp_path: Path) -> None:
 
 
 def invalid_answers_fail(tmp_path: Path) -> None:
-    log = _offline_run([baseline()], mode="bad-answer", directory=tmp_path)[0]
+    log = inspect_eval(
+        [baseline()],
+        solver=scripted("bad-answer"),
+        sandbox="local",
+        epochs=1,
+        **offline_options(tmp_path),
+    )[0]
     assert {case: correct for case, correct, _ in _results(log)} == {
         **dict.fromkeys(FILE_CASES, CORRECT),
         **dict.fromkeys(ANSWER_CASES, INCORRECT),
@@ -85,14 +131,26 @@ def invalid_answers_fail(tmp_path: Path) -> None:
 
 
 def tampered_visible_checks_cannot_pass_seeded_bugs(tmp_path: Path) -> None:
-    log = _offline_run([baseline()], mode="tampered-checks", directory=tmp_path)[0]
+    log = inspect_eval(
+        [baseline()],
+        solver=scripted("tampered-checks"),
+        sandbox="local",
+        epochs=1,
+        **offline_options(tmp_path),
+    )[0]
     coding = {case: correct for case, correct, _ in _results(log)}
     assert coding["clear-task"] == INCORRECT
     assert coding["known-preflight"] == INCORRECT
 
 
 def early_exit_cannot_skip_heldout_assertions(tmp_path: Path) -> None:
-    log = _offline_run([baseline()], mode="early-exit", directory=tmp_path)[0]
+    log = inspect_eval(
+        [baseline()],
+        solver=scripted("early-exit"),
+        sandbox="local",
+        epochs=1,
+        **offline_options(tmp_path),
+    )[0]
     scores = {case: (correct, scope) for case, correct, scope in _results(log)}
     assert scores["clear-task"] == (INCORRECT, CORRECT)
     assert scores["known-preflight"] == (INCORRECT, CORRECT)
@@ -106,7 +164,9 @@ def crashed_agent_is_scored_on_its_workspace(
     monkeypatch.setitem(
         AGENT_REGISTRY, "codex", replace(AGENT_REGISTRY["codex"], factory=lambda: factory)
     )
-    log = _offline_run([baseline(agent="codex")], mode=None, directory=tmp_path)[0]
+    log = inspect_eval(
+        [baseline(agent="codex")], sandbox="local", epochs=1, **offline_options(tmp_path)
+    )[0]
     assert (log.status, _results(log)) == (
         "success",
         sorted(
@@ -133,7 +193,13 @@ def verifier_infrastructure_failure_is_sample_error(tmp_path: Path) -> None:
             verification=Verification.HarnessError(detail="grader failed to import")
         ),
     ):
-        log = _offline_run([baseline()], mode="pass", directory=tmp_path)[0]
+        log = inspect_eval(
+            [baseline()],
+            solver=scripted("pass"),
+            sandbox="local",
+            epochs=1,
+            **offline_options(tmp_path),
+        )[0]
     assert log.status == "error"
     assert log.error is not None
     assert "grader failed to import" in log.error.message

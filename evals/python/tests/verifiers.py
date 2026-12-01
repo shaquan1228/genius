@@ -59,8 +59,8 @@ def reference_passes_without_modifying_candidate_files(
         verification.verify(checks, agent=environment(candidate), runtime=runtime(candidate))
     )
     assert result.verification.status == "passed"
-    assert _snapshot(Path(candidate.directory.name) / "workspace") == before
-    assert _snapshot(tmp_path) == before
+    staged = _snapshot(Path(candidate.directory.name) / "workspace")
+    assert staged == _snapshot(tmp_path) == before
 
 
 @pytest.mark.parametrize("term", ["price", "price * max(quantity, 1)"])

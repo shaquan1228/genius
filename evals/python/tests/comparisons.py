@@ -69,22 +69,34 @@ def changed(native_runs: Path, *, tmp_path: Path) -> Path:
     return target
 
 
-def native_results_need_no_second_record_format(native_runs: Path) -> None:
-    report = comparison.compare_runs(
+@pytest.fixture
+def native_report(native_runs: Path) -> ComparisonReport:
+    return comparison.compare_runs(
         {name: native_runs / name for name in ("control", "treatment", "alternative")},
         baseline="treatment",
         measurement=Measurement(),
     )
-    (trial,) = report.runs["control"].trials["small-decision"]
+
+
+def native_trial_reports_scores_and_timing(native_report: ComparisonReport) -> None:
+    (trial,) = native_report.runs["control"].trials["small-decision"]
     checks = {"seconds", "correctness.response", "correctness.choice", "correctness.text"}
-    assert report.estimates["control"]["accuracy"].mean == 1.0
-    assert set(report.comparisons) == {"control", "alternative"}
-    assert set(report.comparisons["alternative"].cases) == {"small-decision"}
-    assert (trial["accuracy"], trial["crashed"], trial["cutoff"], trial["scope"]) == (1, 0, 0, 1)
     assert checks <= set(trial)
+    assert (trial["accuracy"], trial["crashed"], trial["cutoff"], trial["scope"]) == (1, 0, 0, 1)
+    assert native_report.estimates["control"]["accuracy"].mean == 1.0
+
+
+def native_comparison_uses_the_requested_baseline(native_report: ComparisonReport) -> None:
+    assert set(native_report.comparisons) == {"control", "alternative"}
+    assert set(native_report.comparisons["alternative"].cases) == {"small-decision"}
+
+
+def native_results_need_no_second_record_format(
+    native_report: ComparisonReport, *, native_runs: Path
+) -> None:
     assert not (native_runs / "control/run.json").exists()
-    assert "| seconds | control |" in comparison.render_report(report)
-    assert ComparisonReport.model_validate_json(report.model_dump_json()) == report
+    assert "| seconds | control |" in comparison.render_report(native_report)
+    assert ComparisonReport.model_validate_json(native_report.model_dump_json()) == native_report
 
 
 def _rewrite(directory: Path, *, change: str) -> None:

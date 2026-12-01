@@ -39,15 +39,18 @@ def repo_cases_build_tasks_whose_reference_passes(
     task = declaration.task
     checks = task.checks()
     assert checks is not None
-    assert (declaration.skill, checks.inputs) == ("improve", ("README.md", "CHANGELOG.md"))
+    (edit,) = task.reference.edits
+    assert (declaration.skill, checks.inputs, edit.path) == (
+        "improve",
+        ("README.md", "CHANGELOG.md"),
+        "README.md",
+    )
     monkeypatch.chdir(tmp_path)
     original = smoke.repo("release")
     Path("README.md").write_text(original["README.md"])
     Path("CHANGELOG.md").write_text(original["CHANGELOG.md"])
     before = verifier.verify(checks.inputs, checks=checks.stdin)["status"]
     assert before == "failed"
-    (edit,) = task.reference.edits
-    assert edit.path == "README.md"
     Path("README.md").write_text(edit.contents)
     after = verifier.verify(checks.inputs, checks=checks.stdin)["status"]
     assert after == "passed"
