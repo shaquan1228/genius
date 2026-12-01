@@ -55,37 +55,6 @@ proxy setup. [Container configuration](docker/compose.yaml)
 The subprocess `local` backend is for trusted code. Docker shares its host
 kernel, and workspace volumes have no disk quota.
 
-### Writing Python specs
-
-In `python/tests/`, pytest collects lowercase behavior names from the module
-that defines them. Name the condition and its expected outcome. Split scenarios
-that take different actions, such as creating a runtime and rejecting an
-unknown provider. Parametrize inputs that exercise the same call and assertions.
-Use case IDs such as `malformed-json` and `non-string-output` when raw values
-would obscure the failing case.
-
-Keep the production call and its assertions in the test body. Compare against
-literal values or independent expected data. For example, this PokerBench
-check passes if both imports silently drop the row they were given:
-
-```python
-assert tuple(record.task.id for record in first) == tuple(record.task.id for record in second)
-```
-
-Check the expected ID after each import so either failure identifies the lost row:
-
-```python
-for _ in range(2):
-    records = pokerbench.declarations(split="preflop", data=data, sha256=digest, count=1)
-    ids = tuple(record.task.id for record in records)
-    assert ids == ("preflop-0000",)
-```
-
-Use at most one layer of test helpers. A helper can build an input or read an
-output directly. Keep one-off setup in the spec and use fixtures for shared
-resource setup and teardown. Group checks that describe one integration result,
-such as the SDK return value and the settings it received. [Better Specs](https://www.betterspecs.org/#single)
-
 ## Validate references
 
 These commands make no model calls. HumanEval+ validation downloads the pinned
