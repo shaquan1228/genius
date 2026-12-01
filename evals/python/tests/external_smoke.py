@@ -2,7 +2,6 @@
 
 import json
 import runpy
-from typing import cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -21,7 +20,7 @@ def python_smoke_compiles_to_public_cases() -> None:
     definitions = declarations.cases()
     dataset = datasets.compile_dataset(cases=definitions)
     cases = datasets.list_cases(selection=dataset)
-    assert tuple(case.case_id for case in cases) == tuple(record.task.id for record in definitions)
+    assert tuple(case.case_id for case in cases) == SMOKE
     assert all(isinstance(case, Case) for case in cases)
 
 
@@ -45,14 +44,10 @@ def python_smoke_keeps_checks_and_references_private() -> None:
     assert "verifier.py" not in _files(cases[0].files)
 
 
-def _run_cli() -> int:
+def offline_cli_validates_real_references(*, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exited:
         runpy.run_path(cli.__file__, run_name="__main__")
-    return cast(int, exited.value.code)
-
-
-def offline_cli_validates_real_references(*, capsys: pytest.CaptureFixture[str]) -> None:
-    assert _run_cli() == 0
+    assert exited.value.code == 0
     output = capsys.readouterr().out
     rows = [json.loads(line) for line in output.splitlines()]
     assert rows == [
@@ -71,20 +66,34 @@ def offline_cli_exits_nonzero_on_grading_failure(*, capsys: pytest.CaptureFixtur
         reference=Reference(edits=[], completion={}),
     )
     dataset = datasets.compile_dataset(cases=(case,))
-    with patch.object(datasets, "load_dataset", return_value=dataset):
-        assert _run_cli() == 1
-    assert all(
-        not json.loads(line)["scores"]["correctness"]
-        for line in capsys.readouterr().out.splitlines()
-    )
+    with (
+        patch.object(datasets, "load_dataset", return_value=dataset),
+        pytest.raises(SystemExit) as exited,
+    ):
+        runpy.run_path(cli.__file__, run_name="__main__")
+    assert exited.value.code == 1
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert rows == [
+        {
+            "id": "small-decision",
+            "verification": "unchecked",
+            "scores": {"correctness": False, "scope": True},
+        }
+    ]
 
 
 def offline_cli_reports_harness_failure_without_success(
     *, capsys: pytest.CaptureFixture[str]
 ) -> None:
     result = VerificationResult(verification=Verification.HarnessError(detail="private diagnostic"))
-    with patch.object(verification, "validate_reference", new=AsyncMock(return_value=result)):
-        assert _run_cli() == 1
+    with (
+        patch.object(verification, "validate_reference", new=AsyncMock(return_value=result)),
+        pytest.raises(SystemExit) as exited,
+    ):
+        runpy.run_path(cli.__file__, run_name="__main__")
+    assert exited.value.code == 1
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert all(row["verification"] == "harness_error" and row["scores"] == {} for row in rows)
+    assert rows == [
+        {"id": case_id, "verification": "harness_error", "scores": {}} for case_id in SMOKE
+    ]
     assert "private diagnostic" not in json.dumps(rows)

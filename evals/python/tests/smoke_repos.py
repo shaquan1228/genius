@@ -20,39 +20,6 @@ def _reference(task: Task) -> dict[str, str]:
     return {file.path: file.contents for file in task.reference.edits}
 
 
-def _verify(files: dict[str, str], *, task: Task) -> Verification:
-    async def execute() -> Verification:
-        agent = LocalSandboxEnvironment()
-        try:
-            for name, contents in files.items():
-                await agent.write_file(f"workspace/{name}", contents.encode())
-            result = await verification.verify(
-                task.checks(), agent=environment(agent), runtime=runtime(agent)
-            )
-            return result.verification
-        finally:
-            await LocalSandboxEnvironment.sample_cleanup(
-                "test", None, {"default": agent}, interrupted=False
-            )
-
-    return asyncio.run(execute())
-
-
-def _grade(case_id: str, *, rewrites: dict[str, str]) -> tuple[bool, bool]:
-    task = TASKS[case_id]
-    original = _fixture(task)
-    files = original | rewrites
-    changed = sorted(path for path, text in files.items() if original.get(path) != text)
-    outcome = Outcome(
-        changed_files=changed,
-        verification=_verify(files, task=task),
-        response=None,
-        facts=[],
-    )
-    scores = dict(task.grade(outcome=outcome))
-    return scores["correctness"], scores["scope"]
-
-
 def smoke_holds_six_improve_cases_with_a_shipped_skill() -> None:
     assert len(TASKS) == 6
     assert set(TASKS) <= set(datasets.load_dataset().records)
@@ -65,12 +32,9 @@ def every_fixture_holds_a_decoy_outside_scope() -> None:
 
 
 @pytest.mark.parametrize("case_id", sorted(TASKS))
-def untouched_fixture_fails_and_reference_passes(case_id: str) -> None:
-    task = TASKS[case_id]
-    expected_untouched = (case_id == "dedupe-rule", True)
-    assert _grade(case_id, rewrites={}) == expected_untouched
-    assert _grade(case_id, rewrites=_reference(task)) == (True, True)
-    assert all(dict(task.grade_reference(verification=Verification.Passed())).values())
+def kernel_grades_reference_edits_as_correct_and_in_scope(case_id: str) -> None:
+    scores = TASKS[case_id].grade_reference(verification=Verification.Passed())
+    assert dict(scores) == {"correctness": True, "scope": True}
 
 
 HINT = 'argument-hint: "[task]"\n'
@@ -183,17 +147,39 @@ CONTROLS = [
 ]
 
 
-def _rewrites(control: Control) -> dict[str, str]:
+@pytest.mark.parametrize(
+    "control",
+    [
+        *(
+            Control(case_id, f"{case_id}-seed", (), (case_id == "dedupe-rule", True))
+            for case_id in sorted(TASKS)
+        ),
+        *(
+            Control(case_id, f"{case_id}-reference", (), (True, True), on_reference=True)
+            for case_id in sorted(TASKS)
+        ),
+        *CONTROLS,
+    ],
+    ids=lambda control: control.name,
+)
+def repository_grades_correctness_and_edit_scope(
+    control: Control, *, candidate: LocalSandboxEnvironment
+) -> None:
     task = TASKS[control.case_id]
-    workspace = _fixture(task) | (_reference(task) if control.on_reference else {})
-    rewrites = dict(workspace) if control.on_reference else {}
+    original = _fixture(task)
+    files = original | (_reference(task) if control.on_reference else {})
     for path, old, new in control.edits:
-        current = rewrites.get(path, workspace[path])
-        assert old in current, (path, old)
-        rewrites[path] = current.replace(old, new, 1)
-    return rewrites
-
-
-@pytest.mark.parametrize("control", CONTROLS, ids=lambda control: control.name)
-def careless_edits_lose_a_score(control: Control) -> None:
-    assert _grade(control.case_id, rewrites=_rewrites(control)) == control.expected
+        assert old in files[path], (path, old)
+        files[path] = files[path].replace(old, new, 1)
+    for name, contents in files.items():
+        asyncio.run(candidate.write_file(f"workspace/{name}", contents.encode()))
+    verified = asyncio.run(
+        verification.verify(task.checks(), agent=environment(candidate), runtime=runtime(candidate))
+    )
+    changed = sorted(path for path, text in files.items() if original.get(path) != text)
+    outcome = Outcome(
+        changed_files=changed, verification=verified.verification, response=None, facts=[]
+    )
+    scores = dict(task.grade(outcome=outcome))
+    correct, in_scope = control.expected
+    assert scores == {"correctness": correct, "scope": in_scope}

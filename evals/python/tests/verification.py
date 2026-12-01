@@ -34,6 +34,11 @@ print(json.dumps({'marker': os.environ['GENIUS_VERIFIER_MARKER'],
 """
 
 
+@pytest.fixture
+def fixed_marker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(verification, "token_hex", lambda *args: "secret")
+
+
 def _checks(**updates: object) -> Verifier:
     values = {
         "inputs": ("solution.py",),
@@ -88,13 +93,6 @@ def _runtime_port(grader: Environment) -> Runtime:
     return Runtime(create=AsyncMock(return_value=grader), cleanup=AsyncMock())
 
 
-async def _run(agent: Environment, *, runtime: Runtime) -> VerificationResult:
-    with patch("evals.python.verification.token_hex", return_value="secret"):
-        return assert_type(
-            await verification.verify(_checks(), agent=agent, runtime=runtime), VerificationResult
-        )
-
-
 @pytest.mark.parametrize("source", ["print(42)", "print(0)"])
 def python_inputs_execute_in_fresh_workspace(source: str) -> None:
 
@@ -105,8 +103,11 @@ def python_inputs_execute_in_fresh_workspace(source: str) -> None:
             await agent.exec(["mkdir", "workspace"])
             await agent.write_file("workspace/solution.py", source)
             await agent.write_file("workspace/grader.py", "raise Exception('tampered')")
-            result = await verification.verify(
-                _checks(), agent=environment(agent), runtime=runtime(agent)
+            result = assert_type(
+                await verification.verify(
+                    _checks(), agent=environment(agent), runtime=runtime(agent)
+                ),
+                VerificationResult,
             )
             assert isinstance(
                 result.verification,
@@ -123,6 +124,7 @@ def python_inputs_execute_in_fresh_workspace(source: str) -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 @pytest.mark.parametrize(
     ("stdout", "code"),
     [
@@ -139,8 +141,10 @@ def python_inputs_execute_in_fresh_workspace(source: str) -> None:
 )
 def invalid_completion_discards_metadata(*, stdout: str, code: int) -> None:
     async def execute() -> None:
-        result = await _run(
-            _agent_port(), runtime=_runtime_port(_grader_port(stdout=stdout, code=code))
+        result = await verification.verify(
+            _checks(),
+            agent=_agent_port(),
+            runtime=_runtime_port(_grader_port(stdout=stdout, code=code)),
         )
         assert isinstance(result.verification, Verification.HarnessError)
         assert result.metadata == {}
@@ -148,10 +152,12 @@ def invalid_completion_discards_metadata(*, stdout: str, code: int) -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def valid_completion_allows_prior_stdout_and_freezes_nested_metadata() -> None:
     async def execute() -> None:
-        result = await _run(
-            _agent_port(),
+        result = await verification.verify(
+            _checks(),
+            agent=_agent_port(),
             runtime=_runtime_port(
                 _grader_port(
                     stdout="candidate output\n"
@@ -169,6 +175,7 @@ def valid_completion_allows_prior_stdout_and_freezes_nested_metadata() -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 @pytest.mark.parametrize("missing", ["inspection", "read"])
 def missing_candidate_is_invalid_before_allocation(missing: str) -> None:
     async def execute() -> None:
@@ -178,7 +185,7 @@ def missing_candidate_is_invalid_before_allocation(missing: str) -> None:
         else:
             cast(AsyncMock, agent.read_bytes).side_effect = FileNotFoundError("solution.py")
         ports = _runtime_port(_grader_port())
-        result = await _run(agent, runtime=ports)
+        result = await verification.verify(_checks(), agent=agent, runtime=ports)
         assert isinstance(result.verification, Verification.InvalidSubmission)
         cast(AsyncMock, ports.create).assert_not_awaited()
         cast(AsyncMock, ports.cleanup).assert_not_awaited()
@@ -188,6 +195,7 @@ def missing_candidate_is_invalid_before_allocation(missing: str) -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 @pytest.mark.parametrize("stage", ["inspection", "read", "provision", "mkdir", "transfer"])
 @pytest.mark.parametrize("error", [TimeoutError("slow"), RuntimeError("server")])
 def infrastructure_failures_are_harness_errors(*, stage: str, error: Exception) -> None:
@@ -202,7 +210,7 @@ def infrastructure_failures_are_harness_errors(*, stage: str, error: Exception) 
             "transfer": grader.write_bytes,
         }
         cast(AsyncMock, effects[stage]).side_effect = error
-        result = await _run(agent, runtime=ports)
+        result = await verification.verify(_checks(), agent=agent, runtime=ports)
         assert isinstance(result.verification, Verification.HarnessError)
         assert result.metadata == {}
         assert cast(AsyncMock, ports.cleanup).await_count == (stage in {"mkdir", "transfer"})
@@ -210,12 +218,13 @@ def infrastructure_failures_are_harness_errors(*, stage: str, error: Exception) 
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def workspace_creation_failure_is_reported_and_cleaned() -> None:
     async def execute() -> None:
         grader = _grader_port()
         cast(AsyncMock, grader.execute).side_effect = [_output(code=1)]
         ports = _runtime_port(grader)
-        result = await _run(_agent_port(), runtime=ports)
+        result = await verification.verify(_checks(), agent=_agent_port(), runtime=ports)
         assert isinstance(result.verification, Verification.HarnessError)
         assert "create verifier workspace" in result.detail
         cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=False)
@@ -223,12 +232,13 @@ def workspace_creation_failure_is_reported_and_cleaned() -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def only_verifier_execution_deadline_is_timed_out() -> None:
     async def execute() -> None:
         grader = _grader_port()
         cast(AsyncMock, grader.execute).side_effect = [_output(), TimeoutError("command deadline")]
         ports = _runtime_port(grader)
-        result = await _run(_agent_port(), runtime=ports)
+        result = await verification.verify(_checks(), agent=_agent_port(), runtime=ports)
         assert isinstance(result.verification, Verification.TimedOut)
         assert result.detail == "command deadline"
         cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=False)
@@ -236,29 +246,32 @@ def only_verifier_execution_deadline_is_timed_out() -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def same_environment_is_rejected_without_destroying_candidate() -> None:
     async def execute() -> None:
         agent = _agent_port()
         ports = _runtime_port(agent)
-        result = await _run(agent, runtime=ports)
+        result = await verification.verify(_checks(), agent=agent, runtime=ports)
         assert isinstance(result.verification, Verification.HarnessError)
         cast(AsyncMock, ports.cleanup).assert_not_awaited()
 
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def cancellation_cleans_created_environment() -> None:
     async def execute() -> None:
         grader = _grader_port()
         cast(AsyncMock, grader.execute).side_effect = asyncio.CancelledError()
         ports = _runtime_port(grader)
         with pytest.raises(asyncio.CancelledError):
-            await _run(_agent_port(), runtime=ports)
+            await verification.verify(_checks(), agent=_agent_port(), runtime=ports)
         cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=True)
 
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 @pytest.mark.parametrize("fails", [False, True])
 def cancelled_allocation_waits_for_eventual_environment(*, fails: bool) -> None:
     async def execute() -> None:
@@ -273,7 +286,9 @@ def cancelled_allocation_waits_for_eventual_environment(*, fails: bool) -> None:
             return grader
 
         ports = Runtime(create=create, cleanup=AsyncMock())
-        pending = asyncio.create_task(_run(_agent_port(), runtime=ports))
+        pending = asyncio.create_task(
+            verification.verify(_checks(), agent=_agent_port(), runtime=ports)
+        )
         await started.wait()
         pending.cancel()
         await asyncio.sleep(0)
@@ -288,6 +303,7 @@ def cancelled_allocation_waits_for_eventual_environment(*, fails: bool) -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def cleanup_finishes_after_repeated_cancellation() -> None:
     async def execute() -> None:
         started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -298,7 +314,9 @@ def cleanup_finishes_after_repeated_cancellation() -> None:
             finished.set()
 
         ports = Runtime(create=AsyncMock(return_value=_grader_port()), cleanup=cleanup)
-        pending = asyncio.create_task(_run(_agent_port(), runtime=ports))
+        pending = asyncio.create_task(
+            verification.verify(_checks(), agent=_agent_port(), runtime=ports)
+        )
         await started.wait()
         pending.cancel()
         await asyncio.sleep(0)
@@ -358,6 +376,7 @@ def public_answer_only_verification_never_allocates() -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 @pytest.mark.parametrize("code", [0, 1, 2])
 def candidate_inspection_classifies_missing_and_infrastructure(code: int) -> None:
     async def execute() -> None:
@@ -366,7 +385,9 @@ def candidate_inspection_classifies_missing_and_infrastructure(code: int) -> Non
             returncode=code, success=code == 0, stdout="", stderr="server"
         )
         sandbox.read_file.return_value = b"print(42)"
-        result = await _run(environment(sandbox), runtime=_runtime_port(_grader_port()))
+        result = await verification.verify(
+            _checks(), agent=environment(sandbox), runtime=_runtime_port(_grader_port())
+        )
         assert (
             result.verification.status
             == {
@@ -505,6 +526,7 @@ def reference_nonzero_mkdir_is_harness_error() -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 @pytest.mark.parametrize("cancelled", [False, True])
 def cleanup_failure_preserves_cancellation(*, cancelled: bool) -> None:
     async def execute() -> None:
@@ -515,15 +537,16 @@ def cleanup_failure_preserves_cancellation(*, cancelled: bool) -> None:
         cast(AsyncMock, ports.cleanup).side_effect = RuntimeError("cleanup failed")
         if cancelled:
             with pytest.raises(asyncio.CancelledError):
-                await _run(_agent_port(), runtime=ports)
+                await verification.verify(_checks(), agent=_agent_port(), runtime=ports)
         else:
-            result = await _run(_agent_port(), runtime=ports)
+            result = await verification.verify(_checks(), agent=_agent_port(), runtime=ports)
             assert isinstance(result.verification, Verification.HarnessError)
             assert result.detail == "cleanup failed"
 
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def cancelled_cleanup_failure_still_propagates_cancellation() -> None:
     async def execute() -> None:
         started, release = asyncio.Event(), asyncio.Event()
@@ -534,7 +557,9 @@ def cancelled_cleanup_failure_still_propagates_cancellation() -> None:
             raise RuntimeError("cleanup failed")
 
         ports = Runtime(create=AsyncMock(return_value=_grader_port()), cleanup=cleanup)
-        pending = asyncio.create_task(_run(_agent_port(), runtime=ports))
+        pending = asyncio.create_task(
+            verification.verify(_checks(), agent=_agent_port(), runtime=ports)
+        )
         await started.wait()
         pending.cancel()
         release.set()
@@ -544,6 +569,7 @@ def cancelled_cleanup_failure_still_propagates_cancellation() -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def cancelled_allocation_never_cleans_candidate() -> None:
     async def execute() -> None:
         started, release = asyncio.Event(), asyncio.Event()
@@ -555,7 +581,7 @@ def cancelled_allocation_never_cleans_candidate() -> None:
             return agent
 
         ports = Runtime(create=create, cleanup=AsyncMock())
-        pending = asyncio.create_task(_run(agent, runtime=ports))
+        pending = asyncio.create_task(verification.verify(_checks(), agent=agent, runtime=ports))
         await started.wait()
         pending.cancel()
         release.set()
