@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from inspect_ai import Task
+from inspect_ai import eval as inspect_eval
 from inspect_ai.log import EvalLog, read_eval_log
 from inspect_ai.scorer import CORRECT, INCORRECT
 from inspect_ai.scorer._scorer import scorer_create
@@ -21,7 +22,7 @@ from evals.python.evaluation import EvaluationSettings, InstructionDelivery
 from evals.python.integrations.inspect import evaluation, profiles, scoring
 from evals.python.integrations.inspect.tasks import build_task
 from evals.python.tests.declarations import _copy_case, _declaration
-from evals.python.tests.support import offline_run as _offline_run
+from evals.python.tests.support import offline_options
 from evals.python.tests.support import results as _results
 
 PRIVATE_SENTINEL = "PRIVATE_DATASET_SNAPSHOT_7bb284"
@@ -58,16 +59,23 @@ def composition_uses_supplied_bytes_without_filesystem_access() -> None:
         sample = profiles.samples(profile, cases=(case,), documents=snapshot, delivery="inline")[0]
         mounted = cast(Mapping[str, str], sample.files)
         skill = base64.b64decode(mounted["instructions/skills/reasoning/SKILL.md"].split(",", 1)[1])
-        assert (
-            skill,
-            skill.decode() in str(sample.input),
-            profiles.content_hash(snapshot),
-        ) == (snapshot["instructions/skills/reasoning/SKILL.md"], True, expected_hash)
+        assert skill == snapshot["instructions/skills/reasoning/SKILL.md"]
+        assert skill.decode() in str(sample.input)
+        assert profiles.content_hash(snapshot) == expected_hash
 
 
-@pytest.mark.parametrize("deliveries", [None, ("files", "manifest")])
+@pytest.mark.parametrize(
+    ("deliveries", "task_count", "snapshot_count"),
+    [
+        pytest.param(None, 2, 2, id="baseline-and-genius"),
+        pytest.param(("files", "manifest"), 4, 1, id="shared-delivery-snapshot"),
+    ],
+)
 def evaluation_prepares_once_for_all_tasks(
     deliveries: tuple[InstructionDelivery, ...] | None,
+    *,
+    task_count: int,
+    snapshot_count: int,
 ) -> None:
     spec = evaluation_api.resolve_settings(epochs=2)
     original = datasets.load_dataset()
@@ -81,12 +89,10 @@ def evaluation_prepares_once_for_all_tasks(
     ):
         tasks = evaluation.evaluation_tasks(spec, request=request)
     hashes = {cast(Mapping[str, str], task.metadata)["instructions_sha256"] for task in tasks}
-    assert (
-        len(tasks),
-        load.call_count,
-        read.call_count,
-        len(hashes),
-    ) == (4 if deliveries else 2, 1, 1, 1 if deliveries else 2)
+    load.assert_called_once()
+    read.assert_called_once()
+    assert len(tasks) == task_count
+    assert len(hashes) == snapshot_count
 
 
 @pytest.fixture
@@ -140,14 +146,13 @@ def native_logs_keep_private_snapshots_out_and_score_each_dataset(
     private_tasks: list[Task], *, tmp_path: Path
 ) -> None:
     with patch("evals.python.datasets._module", side_effect=AssertionError("late dataset read")):
-        logs = _offline_run(private_tasks, mode=None, directory=tmp_path)
-    assert (
-        [_results(read_eval_log(str(log.location))) for log in logs],
-        [PRIVATE_SENTINEL in Path(str(log.location)).read_text() for log in logs],
-    ) == (
-        [[("external", CORRECT, CORRECT)], [("external", INCORRECT, CORRECT)]],
-        [False, False],
-    )
+        logs = inspect_eval(private_tasks, sandbox="local", epochs=1, **offline_options(tmp_path))
+    assert [_results(read_eval_log(str(log.location))) for log in logs] == [
+        [("external", CORRECT, CORRECT)],
+        [("external", INCORRECT, CORRECT)],
+    ]
+    for log in logs:
+        assert PRIVATE_SENTINEL not in Path(str(log.location)).read_text(), log.location
 
 
 def registered_scorer_remains_reconstructible_after_binding(private_tasks: list[Task]) -> None:
@@ -197,16 +202,15 @@ def native_profiles_share_fingerprinted_codex_guidance(
         )
         for profile in spec.profiles
     ]
-    logs = _offline_run(tasks, mode=None, directory=tmp_path)
+    logs = inspect_eval(tasks, sandbox="local", epochs=1, **offline_options(tmp_path))
     digest = sha256(guidance.encode()).hexdigest()
-    assert seen == [guidance, guidance]
-    assert [call.kwargs["system_prompt"] for call in factory.call_args_list] == seen
-    _assert_guidance_logs(logs, digest=digest)
+    factory_prompts = [call.kwargs["system_prompt"] for call in factory.call_args_list]
+    assert factory_prompts == seen == [guidance, guidance]
+    summaries = list(map(_saved_guidance, logs))
+    assert summaries == [("success", digest), ("success", digest)]
 
 
-def _assert_guidance_logs(logs: list[EvalLog], *, digest: str) -> None:
-    for log in logs:
-        native = read_eval_log(str(log.location))
-        assert native.eval.metadata is not None
-        assert native.eval.metadata["agent_system_prompt_sha256"] == digest
-        assert native.status == "success"
+def _saved_guidance(log: EvalLog) -> tuple[str, object]:
+    saved = read_eval_log(str(log.location))
+    assert saved.eval.metadata is not None
+    return saved.status, saved.eval.metadata["agent_system_prompt_sha256"]

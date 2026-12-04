@@ -34,6 +34,11 @@ print(json.dumps({'marker': os.environ['GENIUS_VERIFIER_MARKER'],
 """
 
 
+@pytest.fixture
+def fixed_marker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(verification, "token_hex", lambda *args: "secret")
+
+
 def _checks(**updates: object) -> Verifier:
     values = {
         "inputs": ("solution.py",),
@@ -88,13 +93,6 @@ def _runtime_port(grader: Environment) -> Runtime:
     return Runtime(create=AsyncMock(return_value=grader), cleanup=AsyncMock())
 
 
-async def _run(agent: Environment, *, runtime: Runtime) -> VerificationResult:
-    with patch("evals.python.verification.token_hex", return_value="secret"):
-        return assert_type(
-            await verification.verify(_checks(), agent=agent, runtime=runtime), VerificationResult
-        )
-
-
 @pytest.mark.parametrize("source", ["print(42)", "print(0)"])
 def python_inputs_execute_in_fresh_workspace(source: str) -> None:
 
@@ -105,8 +103,11 @@ def python_inputs_execute_in_fresh_workspace(source: str) -> None:
             await agent.exec(["mkdir", "workspace"])
             await agent.write_file("workspace/solution.py", source)
             await agent.write_file("workspace/grader.py", "raise Exception('tampered')")
-            result = await verification.verify(
-                _checks(), agent=environment(agent), runtime=runtime(agent)
+            result = assert_type(
+                await verification.verify(
+                    _checks(), agent=environment(agent), runtime=runtime(agent)
+                ),
+                VerificationResult,
             )
             assert isinstance(
                 result.verification,
@@ -123,6 +124,7 @@ def python_inputs_execute_in_fresh_workspace(source: str) -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 @pytest.mark.parametrize(
     ("stdout", "code"),
     [
@@ -138,127 +140,112 @@ def python_inputs_execute_in_fresh_workspace(source: str) -> None:
     ],
 )
 def invalid_completion_discards_metadata(*, stdout: str, code: int) -> None:
-    async def execute() -> None:
-        result = await _run(
-            _agent_port(), runtime=_runtime_port(_grader_port(stdout=stdout, code=code))
+    result = asyncio.run(
+        verification.verify(
+            _checks(),
+            agent=_agent_port(),
+            runtime=_runtime_port(_grader_port(stdout=stdout, code=code)),
         )
-        assert isinstance(result.verification, Verification.HarnessError)
-        assert result.metadata == {}
+    )
+    assert isinstance(result.verification, Verification.HarnessError)
+    assert result.metadata == {}
 
-    asyncio.run(execute())
 
-
+@pytest.mark.usefixtures("fixed_marker")
 def valid_completion_allows_prior_stdout_and_freezes_nested_metadata() -> None:
-    async def execute() -> None:
-        result = await _run(
-            _agent_port(),
-            runtime=_runtime_port(
-                _grader_port(
-                    stdout="candidate output\n"
-                    + _envelope(metadata={"nested": {"items": [True, None, 4.2]}})
-                )
-            ),
-        )
-        assert isinstance(result.verification, Verification.Passed)
-        assert result.metadata == {"nested": {"items": (True, None, 4.2)}}
-        with pytest.raises(TypeError):
-            result.metadata["nested"]["items"] = ()  # type: ignore[index]
-        with pytest.raises(FrozenInstanceError):
-            result.verification = Verification.Failed()  # type: ignore[misc]
-
-    asyncio.run(execute())
+    metadata = {"nested": {"items": [True, None, 4.2]}}
+    stdout = "candidate output\n" + _envelope(metadata=metadata)
+    grader = _grader_port(stdout=stdout)
+    result = asyncio.run(
+        verification.verify(_checks(), agent=_agent_port(), runtime=_runtime_port(grader))
+    )
+    assert isinstance(result.verification, Verification.Passed)
+    assert result.metadata == {"nested": {"items": (True, None, 4.2)}}
+    with pytest.raises(TypeError):
+        result.metadata["nested"]["items"] = ()  # type: ignore[index]
+    with pytest.raises(FrozenInstanceError):
+        result.verification = Verification.Failed()  # type: ignore[misc]
 
 
+@pytest.mark.usefixtures("fixed_marker")
 @pytest.mark.parametrize("missing", ["inspection", "read"])
 def missing_candidate_is_invalid_before_allocation(missing: str) -> None:
-    async def execute() -> None:
-        agent = _agent_port()
-        if missing == "inspection":
-            cast(AsyncMock, agent.execute).return_value = _output(code=1)
-        else:
-            cast(AsyncMock, agent.read_bytes).side_effect = FileNotFoundError("solution.py")
-        ports = _runtime_port(_grader_port())
-        result = await _run(agent, runtime=ports)
-        assert isinstance(result.verification, Verification.InvalidSubmission)
-        cast(AsyncMock, ports.create).assert_not_awaited()
-        cast(AsyncMock, ports.cleanup).assert_not_awaited()
-        if missing == "inspection":
-            cast(AsyncMock, agent.read_bytes).assert_not_awaited()
-
-    asyncio.run(execute())
+    agent = _agent_port()
+    if missing == "inspection":
+        cast(AsyncMock, agent.execute).return_value = _output(code=1)
+    else:
+        cast(AsyncMock, agent.read_bytes).side_effect = FileNotFoundError("solution.py")
+    ports = _runtime_port(_grader_port())
+    result = asyncio.run(verification.verify(_checks(), agent=agent, runtime=ports))
+    assert isinstance(result.verification, Verification.InvalidSubmission)
+    cast(AsyncMock, ports.create).assert_not_awaited()
+    cast(AsyncMock, ports.cleanup).assert_not_awaited()
+    if missing == "inspection":
+        cast(AsyncMock, agent.read_bytes).assert_not_awaited()
 
 
+@pytest.mark.usefixtures("fixed_marker")
 @pytest.mark.parametrize("stage", ["inspection", "read", "provision", "mkdir", "transfer"])
 @pytest.mark.parametrize("error", [TimeoutError("slow"), RuntimeError("server")])
 def infrastructure_failures_are_harness_errors(*, stage: str, error: Exception) -> None:
-    async def execute() -> None:
-        agent, grader = _agent_port(), _grader_port()
-        ports = _runtime_port(grader)
-        effects = {
-            "inspection": agent.execute,
-            "read": agent.read_bytes,
-            "provision": ports.create,
-            "mkdir": grader.execute,
-            "transfer": grader.write_bytes,
-        }
-        cast(AsyncMock, effects[stage]).side_effect = error
-        result = await _run(agent, runtime=ports)
-        assert isinstance(result.verification, Verification.HarnessError)
-        assert result.metadata == {}
-        assert cast(AsyncMock, ports.cleanup).await_count == (stage in {"mkdir", "transfer"})
-
-    asyncio.run(execute())
+    agent, grader = _agent_port(), _grader_port()
+    ports = _runtime_port(grader)
+    effects = {
+        "inspection": agent.execute,
+        "read": agent.read_bytes,
+        "provision": ports.create,
+        "mkdir": grader.execute,
+        "transfer": grader.write_bytes,
+    }
+    cast(AsyncMock, effects[stage]).side_effect = error
+    result = asyncio.run(verification.verify(_checks(), agent=agent, runtime=ports))
+    assert isinstance(result.verification, Verification.HarnessError)
+    assert result.metadata == {}
+    assert cast(AsyncMock, ports.cleanup).await_count == (stage in {"mkdir", "transfer"})
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def workspace_creation_failure_is_reported_and_cleaned() -> None:
-    async def execute() -> None:
-        grader = _grader_port()
-        cast(AsyncMock, grader.execute).side_effect = [_output(code=1)]
-        ports = _runtime_port(grader)
-        result = await _run(_agent_port(), runtime=ports)
-        assert isinstance(result.verification, Verification.HarnessError)
-        assert "create verifier workspace" in result.detail
-        cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=False)
-
-    asyncio.run(execute())
+    grader = _grader_port()
+    cast(AsyncMock, grader.execute).side_effect = [_output(code=1)]
+    ports = _runtime_port(grader)
+    result = asyncio.run(verification.verify(_checks(), agent=_agent_port(), runtime=ports))
+    assert isinstance(result.verification, Verification.HarnessError)
+    assert "create verifier workspace" in result.detail
+    cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=False)
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def only_verifier_execution_deadline_is_timed_out() -> None:
-    async def execute() -> None:
-        grader = _grader_port()
-        cast(AsyncMock, grader.execute).side_effect = [_output(), TimeoutError("command deadline")]
-        ports = _runtime_port(grader)
-        result = await _run(_agent_port(), runtime=ports)
-        assert isinstance(result.verification, Verification.TimedOut)
-        assert result.detail == "command deadline"
-        cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=False)
-
-    asyncio.run(execute())
+    grader = _grader_port()
+    cast(AsyncMock, grader.execute).side_effect = [_output(), TimeoutError("command deadline")]
+    ports = _runtime_port(grader)
+    result = asyncio.run(verification.verify(_checks(), agent=_agent_port(), runtime=ports))
+    assert isinstance(result.verification, Verification.TimedOut)
+    assert result.detail == "command deadline"
+    cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=False)
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def same_environment_is_rejected_without_destroying_candidate() -> None:
-    async def execute() -> None:
-        agent = _agent_port()
-        ports = _runtime_port(agent)
-        result = await _run(agent, runtime=ports)
-        assert isinstance(result.verification, Verification.HarnessError)
-        cast(AsyncMock, ports.cleanup).assert_not_awaited()
-
-    asyncio.run(execute())
+    agent = _agent_port()
+    ports = _runtime_port(agent)
+    result = asyncio.run(verification.verify(_checks(), agent=agent, runtime=ports))
+    assert isinstance(result.verification, Verification.HarnessError)
+    cast(AsyncMock, ports.cleanup).assert_not_awaited()
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def cancellation_cleans_created_environment() -> None:
-    async def execute() -> None:
-        grader = _grader_port()
-        cast(AsyncMock, grader.execute).side_effect = asyncio.CancelledError()
-        ports = _runtime_port(grader)
-        with pytest.raises(asyncio.CancelledError):
-            await _run(_agent_port(), runtime=ports)
-        cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=True)
-
-    asyncio.run(execute())
+    grader = _grader_port()
+    cast(AsyncMock, grader.execute).side_effect = asyncio.CancelledError()
+    ports = _runtime_port(grader)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(verification.verify(_checks(), agent=_agent_port(), runtime=ports))
+    cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=True)
 
 
+@pytest.mark.usefixtures("fixed_marker")
 @pytest.mark.parametrize("fails", [False, True])
 def cancelled_allocation_waits_for_eventual_environment(*, fails: bool) -> None:
     async def execute() -> None:
@@ -273,7 +260,9 @@ def cancelled_allocation_waits_for_eventual_environment(*, fails: bool) -> None:
             return grader
 
         ports = Runtime(create=create, cleanup=AsyncMock())
-        pending = asyncio.create_task(_run(_agent_port(), runtime=ports))
+        pending = asyncio.create_task(
+            verification.verify(_checks(), agent=_agent_port(), runtime=ports)
+        )
         await started.wait()
         pending.cancel()
         await asyncio.sleep(0)
@@ -288,6 +277,7 @@ def cancelled_allocation_waits_for_eventual_environment(*, fails: bool) -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def cleanup_finishes_after_repeated_cancellation() -> None:
     async def execute() -> None:
         started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -298,7 +288,9 @@ def cleanup_finishes_after_repeated_cancellation() -> None:
             finished.set()
 
         ports = Runtime(create=AsyncMock(return_value=_grader_port()), cleanup=cleanup)
-        pending = asyncio.create_task(_run(_agent_port(), runtime=ports))
+        pending = asyncio.create_task(
+            verification.verify(_checks(), agent=_agent_port(), runtime=ports)
+        )
         await started.wait()
         pending.cancel()
         await asyncio.sleep(0)
@@ -348,37 +340,36 @@ def private_artifacts_are_excluded_from_public_files() -> None:
 
 def public_answer_only_verification_never_allocates() -> None:
 
-    async def execute() -> None:
-        ports = _runtime_port(_grader_port())
-        result = await verification.verify(None, agent=_agent_port(), runtime=ports)
-        assert isinstance(result.verification, Verification.Unchecked)
-        assert result.metadata == {}
-        cast(AsyncMock, ports.create).assert_not_awaited()
-
-    asyncio.run(execute())
+    ports = _runtime_port(_grader_port())
+    result = asyncio.run(verification.verify(None, agent=_agent_port(), runtime=ports))
+    assert isinstance(result.verification, Verification.Unchecked)
+    assert result.metadata == {}
+    cast(AsyncMock, ports.create).assert_not_awaited()
 
 
-@pytest.mark.parametrize("code", [0, 1, 2])
-def candidate_inspection_classifies_missing_and_infrastructure(code: int) -> None:
-    async def execute() -> None:
-        sandbox = AsyncMock(spec=LocalSandboxEnvironment)
-        sandbox.exec.return_value = ExecResult(
-            returncode=code, success=code == 0, stdout="", stderr="server"
+@pytest.mark.usefixtures("fixed_marker")
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [
+        pytest.param(0, "passed", id="candidate-exists"),
+        pytest.param(1, "invalid_submission", id="missing-candidate"),
+        pytest.param(2, "harness_error", id="inspection-error"),
+    ],
+)
+def candidate_inspection_classifies_exit_status(code: int, *, status: str) -> None:
+    sandbox = AsyncMock(spec=LocalSandboxEnvironment)
+    sandbox.exec.return_value = ExecResult(
+        returncode=code, success=code == 0, stdout="", stderr="server"
+    )
+    sandbox.read_file.return_value = b"print(42)"
+    result = asyncio.run(
+        verification.verify(
+            _checks(), agent=environment(sandbox), runtime=_runtime_port(_grader_port())
         )
-        sandbox.read_file.return_value = b"print(42)"
-        result = await _run(environment(sandbox), runtime=_runtime_port(_grader_port()))
-        assert (
-            result.verification.status
-            == {
-                0: "passed",
-                1: "invalid_submission",
-                2: "harness_error",
-            }[code]
-        )
-        if code == 2:
-            assert "inspect candidate" in result.detail
-
-    asyncio.run(execute())
+    )
+    assert result.verification.status == status
+    if status == "harness_error":
+        assert "inspect candidate" in result.detail
 
 
 def execution_environment_is_immutable_snapshot() -> None:
@@ -448,82 +439,85 @@ def answer_only_reference_never_allocates() -> None:
 
 
 def reference_uses_one_grader_and_cleans_up() -> None:
-    async def execute() -> None:
-        grader = _grader_port()
-        ports = _runtime_port(grader)
-        task = _reference_task(edits=[SourceFile(path="solution.py", contents="print(42)")])
-        with patch("evals.python.verification.token_hex", return_value="secret"):
-            result = await verification.validate_reference(task, runtime=ports)
-        assert isinstance(result.verification, Verification.Passed)
-        cast(AsyncMock, ports.create).assert_awaited_once_with()
-        cast(AsyncMock, grader.read_bytes).assert_not_awaited()
-        cast(AsyncMock, grader.write_bytes).assert_any_await("workspace/solution.py", b"print(42)")
-        cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=False)
-
-    asyncio.run(execute())
+    grader = _grader_port()
+    ports = _runtime_port(grader)
+    task = _reference_task(edits=[SourceFile(path="solution.py", contents="print(42)")])
+    with patch("evals.python.verification.token_hex", return_value="secret"):
+        result = asyncio.run(verification.validate_reference(task, runtime=ports))
+    assert isinstance(result.verification, Verification.Passed)
+    cast(AsyncMock, ports.create).assert_awaited_once_with()
+    cast(AsyncMock, grader.read_bytes).assert_not_awaited()
+    cast(AsyncMock, grader.write_bytes).assert_any_await("workspace/solution.py", b"print(42)")
+    cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=False)
 
 
-@pytest.mark.parametrize("stage", ["allocation", "mkdir", "transfer", "cancel"])
-def reference_setup_failures_preserve_lifecycle(stage: str) -> None:
-    async def execute() -> None:
-        agent = _agent_port()
-        ports = _runtime_port(agent)
-        effects = {
-            "allocation": ports.create,
-            "mkdir": agent.execute,
-            "transfer": agent.write_bytes,
-            "cancel": agent.write_bytes,
-        }
-        error = asyncio.CancelledError() if stage == "cancel" else TimeoutError("setup")
-        cast(AsyncMock, effects[stage]).side_effect = error
-        task = _reference_task(edits=[SourceFile(path="solution.py", contents="")])
-        if stage == "cancel":
-            with pytest.raises(asyncio.CancelledError):
-                await verification.validate_reference(task, runtime=ports)
-        else:
-            result = await verification.validate_reference(task, runtime=ports)
-            assert isinstance(result.verification, Verification.HarnessError)
-        assert cast(AsyncMock, ports.cleanup).await_count == (stage != "allocation")
-        if stage != "allocation":
-            cast(AsyncMock, ports.cleanup).assert_awaited_once_with(
-                agent, interrupted=stage == "cancel"
-            )
+def reference_allocation_timeout_skips_cleanup() -> None:
+    ports = _runtime_port(_agent_port())
+    cast(AsyncMock, ports.create).side_effect = TimeoutError("setup")
+    task = _reference_task(edits=[SourceFile(path="solution.py", contents="")])
 
-    asyncio.run(execute())
+    result = asyncio.run(verification.validate_reference(task, runtime=ports))
+
+    assert isinstance(result.verification, Verification.HarnessError)
+    cast(AsyncMock, ports.cleanup).assert_not_awaited()
+
+
+@pytest.mark.parametrize("stage", ["mkdir", "transfer"])
+def reference_setup_timeout_cleans_the_allocated_grader(stage: str) -> None:
+    grader = _agent_port()
+    ports = _runtime_port(grader)
+    operation = {"mkdir": grader.execute, "transfer": grader.write_bytes}[stage]
+    cast(AsyncMock, operation).side_effect = TimeoutError("setup")
+    task = _reference_task(edits=[SourceFile(path="solution.py", contents="")])
+
+    result = asyncio.run(verification.validate_reference(task, runtime=ports))
+
+    assert isinstance(result.verification, Verification.HarnessError)
+    cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=False)
+
+
+def cancelled_reference_transfer_marks_cleanup_interrupted() -> None:
+    grader = _agent_port()
+    ports = _runtime_port(grader)
+    cast(AsyncMock, grader.write_bytes).side_effect = asyncio.CancelledError()
+    task = _reference_task(edits=[SourceFile(path="solution.py", contents="")])
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(verification.validate_reference(task, runtime=ports))
+
+    cast(AsyncMock, ports.cleanup).assert_awaited_once_with(grader, interrupted=True)
 
 
 def reference_nonzero_mkdir_is_harness_error() -> None:
-    async def execute() -> None:
-        agent = _agent_port()
-        cast(AsyncMock, agent.execute).return_value = _output(code=1)
-        result = await verification.validate_reference(
-            _reference_task(edits=[]), runtime=_runtime_port(agent)
-        )
-        assert isinstance(result.verification, Verification.HarnessError)
-        assert "create verifier workspace" in result.detail
-
-    asyncio.run(execute())
+    agent = _agent_port()
+    cast(AsyncMock, agent.execute).return_value = _output(code=1)
+    result = asyncio.run(
+        verification.validate_reference(_reference_task(edits=[]), runtime=_runtime_port(agent))
+    )
+    assert isinstance(result.verification, Verification.HarnessError)
+    assert "create verifier workspace" in result.detail
 
 
-@pytest.mark.parametrize("cancelled", [False, True])
-def cleanup_failure_preserves_cancellation(*, cancelled: bool) -> None:
-    async def execute() -> None:
-        grader = _grader_port()
-        if cancelled:
-            cast(AsyncMock, grader.execute).side_effect = asyncio.CancelledError()
-        ports = _runtime_port(grader)
-        cast(AsyncMock, ports.cleanup).side_effect = RuntimeError("cleanup failed")
-        if cancelled:
-            with pytest.raises(asyncio.CancelledError):
-                await _run(_agent_port(), runtime=ports)
-        else:
-            result = await _run(_agent_port(), runtime=ports)
-            assert isinstance(result.verification, Verification.HarnessError)
-            assert result.detail == "cleanup failed"
-
-    asyncio.run(execute())
+@pytest.mark.usefixtures("fixed_marker")
+def cleanup_failure_returns_a_harness_error() -> None:
+    ports = _runtime_port(_grader_port())
+    cast(AsyncMock, ports.cleanup).side_effect = RuntimeError("cleanup failed")
+    result = asyncio.run(verification.verify(_checks(), agent=_agent_port(), runtime=ports))
+    assert isinstance(result.verification, Verification.HarnessError)
+    assert result.detail == "cleanup failed"
 
 
+@pytest.mark.usefixtures("fixed_marker")
+def cleanup_failure_preserves_verifier_cancellation() -> None:
+    grader = _grader_port()
+    cast(AsyncMock, grader.execute).side_effect = asyncio.CancelledError()
+    ports = _runtime_port(grader)
+    cast(AsyncMock, ports.cleanup).side_effect = RuntimeError("cleanup failed")
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(verification.verify(_checks(), agent=_agent_port(), runtime=ports))
+
+
+@pytest.mark.usefixtures("fixed_marker")
 def cancelled_cleanup_failure_still_propagates_cancellation() -> None:
     async def execute() -> None:
         started, release = asyncio.Event(), asyncio.Event()
@@ -534,7 +528,9 @@ def cancelled_cleanup_failure_still_propagates_cancellation() -> None:
             raise RuntimeError("cleanup failed")
 
         ports = Runtime(create=AsyncMock(return_value=_grader_port()), cleanup=cleanup)
-        pending = asyncio.create_task(_run(_agent_port(), runtime=ports))
+        pending = asyncio.create_task(
+            verification.verify(_checks(), agent=_agent_port(), runtime=ports)
+        )
         await started.wait()
         pending.cancel()
         release.set()
@@ -544,6 +540,7 @@ def cancelled_cleanup_failure_still_propagates_cancellation() -> None:
     asyncio.run(execute())
 
 
+@pytest.mark.usefixtures("fixed_marker")
 def cancelled_allocation_never_cleans_candidate() -> None:
     async def execute() -> None:
         started, release = asyncio.Event(), asyncio.Event()
@@ -555,7 +552,7 @@ def cancelled_allocation_never_cleans_candidate() -> None:
             return agent
 
         ports = Runtime(create=create, cleanup=AsyncMock())
-        pending = asyncio.create_task(_run(agent, runtime=ports))
+        pending = asyncio.create_task(verification.verify(_checks(), agent=agent, runtime=ports))
         await started.wait()
         pending.cancel()
         release.set()

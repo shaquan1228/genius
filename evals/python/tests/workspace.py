@@ -13,21 +13,26 @@ from inspect_ai.util import ExecResult
 from evals.python.integrations.inspect.workspace import changed_files, execute, prepare_sample
 
 
-@pytest.mark.parametrize("error", ["stderr", "stdout"])
-def failed_setup_commands_raise(error: str) -> None:
-    result = ExecResult(
-        success=False, returncode=1, stdout="stdout", stderr="stderr" if error == "stderr" else ""
-    )
-    with patch("evals.python.integrations.inspect.workspace.sandbox") as environment:
-        environment.return_value.exec = AsyncMock(return_value=result)
-        with pytest.raises(RuntimeError, match=error):
-            asyncio.run(execute(["git", "init"]))
+@pytest.mark.parametrize(
+    ("stderr", "diagnostic"),
+    [("stderr", "stderr"), ("", "stdout")],
+    ids=["stderr-first", "stdout-fallback"],
+)
+def failed_setup_commands_report_available_output(stderr: str, *, diagnostic: str) -> None:
+    result = ExecResult(success=False, returncode=1, stdout="stdout", stderr=stderr)
+    sandbox = Mock()
+    sandbox.exec = AsyncMock(return_value=result)
+    with (
+        patch("evals.python.integrations.inspect.workspace.sandbox", return_value=sandbox),
+        pytest.raises(RuntimeError, match=diagnostic),
+    ):
+        asyncio.run(execute(["git", "init"]))
 
 
 def command_timeouts_propagate() -> None:
     with patch("evals.python.integrations.inspect.workspace.sandbox") as environment:
         environment.return_value.exec = AsyncMock(side_effect=TimeoutError("Timed out"))
-        with pytest.raises(TimeoutError):
+        with pytest.raises(TimeoutError, match="Timed out"):
             asyncio.run(execute(["git", "init"]))
 
 
@@ -67,6 +72,14 @@ def _write_files(root: Path, *, files: dict[str, str | None]) -> None:
             {"workspace/.gitignore": "extra.py", "workspace/extra.py": "extra"},
             {"workspace/.gitignore", "workspace/extra.py"},
         ),
+    ],
+    ids=[
+        "tracked-edit",
+        "untracked-file",
+        "pycache-like-name",
+        "pytest-like-directory",
+        "tracked-cache-paths",
+        "ignore-rule-cannot-hide-changes",
     ],
 )
 def git_scope_preserves_tracked_changes(

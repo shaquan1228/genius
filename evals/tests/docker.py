@@ -2,21 +2,27 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from inspect_ai.scorer import CORRECT, INCORRECT
+from inspect_ai import eval as _inspect_eval
+from inspect_ai.scorer import CORRECT
 from inspect_ai.util._sandbox.docker.docker import DockerSandboxEnvironment
 
 from evals.python.execution import Execution
 from evals.python.integrations.inspect import environments, tasks
 from evals.python.tests import support
 from evals.python.tests.scenarios import Mode
+from evals.python.tests.scenarios import scripted as _scripted
 
 CONFIG = str(Path(__file__).resolve().parents[1] / "docker" / "compose.yaml")
 
 
 @pytest.mark.parametrize("mode", ["pass", "untouched", "tampered-checks"])
 def container_evaluations(mode: Mode, *, tmp_path: Path) -> None:
-    log = support.offline_run(
-        [tasks.baseline()], mode=mode, directory=tmp_path, sandbox=("docker", CONFIG)
+    log = _inspect_eval(
+        [tasks.baseline()],
+        solver=_scripted(mode),
+        epochs=1,
+        sandbox=("docker", CONFIG),
+        **support.offline_options(tmp_path),
     )[0]
     assert log.status == "success"
     observed = {case: correct for case, correct, _ in support.results(log)}

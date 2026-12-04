@@ -22,6 +22,7 @@ from evals.python.integrations.inspect.scoring import (
         'Cheap wins.\n\n{"choice":"B","reason":"Cheap"}',
         'TL;DR: B.\n\nObserved: cheap.\n\n```json\n{"choice":"B","reason":"Cheap"}\n```',
     ],
+    ids=["plain", "fenced", "unicode-spaces", "final-paragraph", "final-fenced-paragraph"],
 )
 def json_and_fences_decode_to_native_values(text: str) -> None:
     assert decode_response(text) == {"choice": "B", "reason": "Cheap"}
@@ -38,6 +39,16 @@ def json_and_fences_decode_to_native_values(text: str) -> None:
         '{"choice":"B",}',
         '{"choice":"B"}\n\nThen I changed my mind.',
         "Prose first.\n\nnot JSON",
+    ],
+    ids=[
+        "unclosed-fence",
+        "plain-text",
+        "excessive-depth",
+        "comment",
+        "raw-newline",
+        "trailing-comma",
+        "trailing-prose",
+        "invalid-final-paragraph",
     ],
 )
 def malformed_candidates_produce_a_null_response(text: str) -> None:
@@ -86,34 +97,48 @@ def _nested(depth: int, *, leaf: object) -> object:
     return data
 
 
-def _held(data: object) -> bool:
-    try:
-        Outcome(changed_files=[], verification=Verification.Unchecked(), response=data, facts=[])
-    except (TypeError, ValueError, OverflowError):
-        return False
-    return True
-
-
 @pytest.mark.parametrize(
-    "data",
+    ("data", "expected"),
     [
-        _nested(255, leaf=1),
-        _nested(255, leaf=[]),
-        _nested(254, leaf={"a": 1}),
-        _nested(254, leaf={"a": []}),
-        _nested(300, leaf=None),
-        -(2**63),
-        2**63 - 1,
-        2**63,
-        float("nan"),
-        {1: "key"},
-        b"bytes",
-        {"set": {1}},
+        (_nested(255, leaf=1), True),
+        (_nested(255, leaf=[]), False),
+        (_nested(254, leaf={"a": 1}), True),
+        (_nested(254, leaf={"a": []}), False),
+        (_nested(300, leaf=None), False),
+        (-(2**63), True),
+        (2**63 - 1, True),
+        (2**63, False),
+        (float("nan"), True),
+        ({1: "key"}, False),
+        (b"bytes", False),
+        ({"set": {1}}, False),
+    ],
+    ids=[
+        "deep-scalar",
+        "deep-list",
+        "deep-record",
+        "deep-record-list",
+        "too-deep",
+        "min-int",
+        "max-int",
+        "overflow",
+        "nan",
+        "integer-key",
+        "bytes",
+        "nested-set",
     ],
 )
-def representability_matches_the_kernel(data: object) -> None:
-    assert representable(data) is _held(data)
-    assert _held(observed(data))
+def representability_matches_the_kernel(data: object, *, expected: bool) -> None:
+    assert representable(data) is expected
+    if expected:
+        Outcome(changed_files=[], verification=Verification.Unchecked(), response=data, facts=[])
+    else:
+        with pytest.raises((TypeError, ValueError, OverflowError)):
+            Outcome(
+                changed_files=[], verification=Verification.Unchecked(), response=data, facts=[]
+            )
+    normalized = observed(data)
+    Outcome(changed_files=[], verification=Verification.Unchecked(), response=normalized, facts=[])
 
 
 def unrepresentable_names_the_channels_the_kernel_cannot_hold() -> None:

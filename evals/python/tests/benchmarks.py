@@ -21,14 +21,19 @@ def info(capsys: pytest.CaptureFixture[str]) -> None:
     assert json.loads(capsys.readouterr().out)["count"] == 164
 
 
-@pytest.mark.parametrize("status", ["passed", "failed", "harness_error"])
-def validate_reports_real_status(*, status: str, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize(
+    ("status", "exit_code"), [("passed", 0), ("failed", 1), ("harness_error", 1)]
+)
+def validate_reports_real_status(
+    *, status: str, exit_code: int, capsys: pytest.CaptureFixture[str]
+) -> None:
     dataset = _import_dataset((_record(),))
     with (
         patch.object(datasets, "load_dataset", return_value=dataset),
         patch.object(benchmarks, "validate_case", new=AsyncMock(return_value={"status": status})),
     ):
-        assert benchmarks.main(["validate", "--limit", "1"]) == int(status != "passed")
+        result = benchmarks.main(["validate", "--limit", "1"])
+    assert result == exit_code
     assert json.loads(capsys.readouterr().out)["results"] == [{"status": status}]
 
 
@@ -47,7 +52,7 @@ def reference_validation_uses_public_operation_and_thaws_only_cli_output() -> No
     ):
         result = asyncio.run(benchmarks.validate_case(next(iter(dataset.records.values())).task))
     assert result == {
-        "case_id": next(iter(dataset.records)),
+        "case_id": "humaneval-0",
         "status": "passed",
         "detail": "",
         "metadata": {"test": {"items": [True]}},

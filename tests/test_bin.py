@@ -72,6 +72,8 @@ class BinContracts(unittest.TestCase):
         )
         helper = self.repo / "evals/lib/shell.sh"
         self.assertFalse(helper.stat().st_mode & 0o111)
+
+    def test_public_command_runs_directly(self):
         result = subprocess.run(
             [str(self.repo / "evals/bin/huggingface-run"), "--help"],
             cwd=self.work,
@@ -90,7 +92,7 @@ class BinContracts(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("Usage:", result.stdout)
                 self.assertEqual(result.stderr, "")
-        self.assertEqual(list(self.home.iterdir()), [])
+                self.assertEqual(list(self.home.iterdir()), [])
 
     def test_bad_arguments_have_usage_status_and_stderr(self):
         for script in SCRIPTS:
@@ -240,6 +242,8 @@ class BinContracts(unittest.TestCase):
             while not ready.exists() and time.monotonic() < deadline:
                 time.sleep(0.01)
             self.assertTrue(ready.exists())
+            created = list(self.work.glob("genius.*"))
+            self.assertEqual(len(created), 1, created)
             os.killpg(process.pid, signal.SIGTERM)
             _, error = process.communicate(timeout=5)
             self.assertEqual(process.returncode, 143, error)
@@ -249,17 +253,22 @@ class BinContracts(unittest.TestCase):
                 os.killpg(process.pid, signal.SIGKILL)
                 process.communicate()
 
-    def test_python_entry_point_has_help_and_rejects_bad_options(self):
+    def test_python_entry_point_prints_help(self):
         script = self.repo / "evals/scripts/check_installation.py"
         help_result = subprocess.run(
             [sys.executable, str(script), "--help"], capture_output=True, text=True
         )
         self.assertEqual(help_result.returncode, 0)
+        self.assertIn("usage:", help_result.stdout)
+
+    def test_python_entry_point_rejects_bad_options(self):
+        script = self.repo / "evals/scripts/check_installation.py"
         result = subprocess.run(
             [sys.executable, str(script), "--bad"], capture_output=True, text=True
         )
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
+        self.assertIn("unrecognized arguments: --bad", result.stderr)
 
 
 if __name__ == "__main__":

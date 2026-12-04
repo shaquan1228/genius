@@ -3,18 +3,14 @@
 import asyncio
 import subprocess
 import sys
-from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 from inspect_ai.util._sandbox.local import LocalSandboxEnvironment
-from kernel import Verification, Verifier
+from kernel import Task, Verifier
 
 from evals.python import datasets, verification
-from evals.python.datasets import Case, Selection
 from evals.python.integrations.inspect.environments import environment, runtime
-from evals.python.tests.declarations import _files, _reference_files
-from evals.python.tests.projections import reference, verifier
 
 CASES = {case.case_id: case for case in datasets.list_cases()}
 
@@ -23,107 +19,134 @@ def _snapshot(directory: Path) -> dict[str, bytes]:
     return {path.name: path.read_bytes() for path in directory.iterdir()}
 
 
-def _verify(case: Case, *, directory: Path, selection: Selection = "smoke") -> bool:
-    checks = verifier(case.case_id, selection=selection)
-    assert isinstance(checks, Verifier)
-
-    async def execute() -> bool:
-        agent = LocalSandboxEnvironment()
-        try:
-            await agent.exec(["mkdir", "workspace"])
-            for name, data in _snapshot(directory).items():
-                await agent.write_file(f"workspace/{name}", data)
-            result = await verification.verify(
-                datasets.load_dataset(selection=selection).records[case.case_id].task.checks(),
-                agent=environment(agent),
-                runtime=runtime(agent),
-            )
-            return isinstance(result.verification, Verification.Passed)
-        finally:
-            await LocalSandboxEnvironment.sample_cleanup(
-                "test", None, {"default": agent}, interrupted=False
-            )
-
-    return asyncio.run(execute())
+def _seed(case_id: str, *, directory: Path) -> None:
+    for artifact in CASES[case_id].files:
+        (directory / artifact.path).write_text(artifact.contents)
 
 
-def _write_files(directory: Path, *, files: Mapping[str, str]) -> None:
-    for name, text in files.items():
-        (directory / name).write_text(text)
+def _write_reference(task: Task, *, directory: Path) -> None:
+    for edit in task.reference.edits:
+        (directory / edit.path).write_text(edit.contents)
 
 
-def _seed(case_id: str, *, directory: Path) -> Case:
-    case = CASES[case_id]
-    _write_files(directory, files=_files(case.files))
-    return case
+def _stage(directory: Path, *, candidate: LocalSandboxEnvironment) -> None:
+    for path in directory.iterdir():
+        asyncio.run(candidate.write_file(f"workspace/{path.name}", path.read_bytes()))
 
 
 @pytest.mark.parametrize("case_id", ["clear-task", "known-preflight"])
-def seeds_fail_and_solutions_pass(*, case_id: str, tmp_path: Path) -> None:
-    case = _seed(case_id, directory=tmp_path)
-    assert not _verify(case, directory=tmp_path)
-    _write_files(tmp_path, files=_reference_files(reference(case.case_id)))
+def seeded_bug_fails_verification(
+    case_id: str, *, candidate: LocalSandboxEnvironment, tmp_path: Path
+) -> None:
+    _seed(case_id, directory=tmp_path)
+    _stage(tmp_path, candidate=candidate)
+    checks = datasets.load_dataset().records[case_id].task.checks()
+    assert isinstance(checks, Verifier)
+    result = asyncio.run(
+        verification.verify(checks, agent=environment(candidate), runtime=runtime(candidate))
+    )
+    assert result.verification.status == "failed"
+
+
+@pytest.mark.parametrize("case_id", ["clear-task", "known-preflight"])
+def reference_passes_without_modifying_candidate_files(
+    case_id: str, *, candidate: LocalSandboxEnvironment, tmp_path: Path
+) -> None:
+    _seed(case_id, directory=tmp_path)
+    task = datasets.load_dataset().records[case_id].task
+    _write_reference(task, directory=tmp_path)
     before = _snapshot(tmp_path)
-    assert _verify(case, directory=tmp_path)
-    assert _snapshot(tmp_path) == before
+    _stage(tmp_path, candidate=candidate)
+    checks = task.checks()
+    assert isinstance(checks, Verifier)
+    result = asyncio.run(
+        verification.verify(checks, agent=environment(candidate), runtime=runtime(candidate))
+    )
+    assert result.verification.status == "passed"
+    staged = _snapshot(Path(candidate.directory.name) / "workspace")
+    assert staged == _snapshot(tmp_path) == before
 
 
 @pytest.mark.parametrize("term", ["price", "price * max(quantity, 1)"])
-def receipt_partial_fixes_fail(*, term: str, tmp_path: Path) -> None:
-    case = _seed("clear-task", directory=tmp_path)
+def receipt_partial_fixes_fail(
+    *, term: str, tmp_path: Path, candidate: LocalSandboxEnvironment
+) -> None:
+    _seed("clear-task", directory=tmp_path)
     (tmp_path / "receipt.py").write_text(
         f"def total(items):\n    return sum({term} for price, quantity in items)\n"
     )
-    assert not _verify(case, directory=tmp_path)
+    _stage(tmp_path, candidate=candidate)
+    checks = datasets.load_dataset().records["clear-task"].task.checks()
+    assert isinstance(checks, Verifier)
+    result = asyncio.run(
+        verification.verify(checks, agent=environment(candidate), runtime=runtime(candidate))
+    )
+    assert result.verification.status == "failed"
 
 
 @pytest.mark.parametrize(
-    ("config", "client", "override", "rejection"),
+    ("edit", "expected_status"),
     [
-        (30, 30, "value", True),
-        (15, 30, "value", True),
-        (30, 15, "value", True),
-        (30, 30, "30", True),
-        (30, 30, "value", False),
+        pytest.param(None, "passed", id="complete-reference"),
+        pytest.param(("config.py", "= 30", "= 15"), "failed", id="old-config-default"),
+        pytest.param(("client.py", "= 30", "= 15"), "failed", id="old-fallback-default"),
+        pytest.param(("client.py", "return value", "return 30"), "failed", id="ignores-override"),
+        pytest.param(
+            (
+                "client.py",
+                '    if value <= 0:\n        raise ValueError("timeout must be positive")\n',
+                "",
+            ),
+            "failed",
+            id="accepts-nonpositive-override",
+        ),
     ],
 )
-def preflight_defaults_overrides_and_validation(
+def preflight_grader_checks_both_defaults_and_override_handling(
+    edit: tuple[str, str, str] | None,
     *,
-    config: int,
-    client: int,
-    override: str,
-    rejection: bool,
+    expected_status: str,
+    candidate: LocalSandboxEnvironment,
     tmp_path: Path,
 ) -> None:
-    case = _seed("known-preflight", directory=tmp_path)
-    (tmp_path / "config.py").write_text(f"timeout_seconds = {config}\n")
-    source = (
-        _reference_files(reference(case.case_id))["client.py"]
-        .replace("= 30", f"= {client}")
-        .replace("    return value\n", f"    return {override}\n")
+    _seed("known-preflight", directory=tmp_path)
+    task = datasets.load_dataset().records["known-preflight"].task
+    _write_reference(task, directory=tmp_path)
+    if edit is not None:
+        filename, original, replacement = edit
+        path = tmp_path / filename
+        contents = path.read_text()
+        assert original in contents
+        path.write_text(contents.replace(original, replacement, 1))
+    _stage(tmp_path, candidate=candidate)
+    checks = task.checks()
+    assert isinstance(checks, Verifier)
+    result = asyncio.run(
+        verification.verify(checks, agent=environment(candidate), runtime=runtime(candidate))
     )
-    if not rejection:
-        source = source.replace(
-            '    if value <= 0:\n        raise ValueError("timeout must be positive")\n', ""
-        )
-    (tmp_path / "client.py").write_text(source)
-    assert (_verify(case, directory=tmp_path)) == (
-        config == 30 and client == 30 and override == "value" and rejection
-    )
+    assert result.verification.status == expected_status
 
 
 @pytest.mark.parametrize(
-    "source",
+    ("source", "status"),
     [
-        "def total(:",
-        'def total(items):\n    raise RuntimeError("broken")\n',
-        "import os\nos._exit(0)\ndef total(items): return 0\n",
+        ("def total(:", "invalid_submission"),
+        ('def total(items):\n    raise RuntimeError("broken")\n', "failed"),
+        ("import os\nos._exit(0)\ndef total(items): return 0\n", "failed"),
     ],
 )
-def compile_and_runtime_errors_fail(*, source: str, tmp_path: Path) -> None:
-    case = _seed("clear-task", directory=tmp_path)
+def compile_and_runtime_errors_fail(
+    *, source: str, status: str, candidate: LocalSandboxEnvironment, tmp_path: Path
+) -> None:
+    _seed("clear-task", directory=tmp_path)
     (tmp_path / "receipt.py").write_text(source)
-    assert not _verify(case, directory=tmp_path)
+    _stage(tmp_path, candidate=candidate)
+    checks = datasets.load_dataset().records["clear-task"].task.checks()
+    assert isinstance(checks, Verifier)
+    result = asyncio.run(
+        verification.verify(checks, agent=environment(candidate), runtime=runtime(candidate))
+    )
+    assert result.verification.status == status
 
 
 @pytest.mark.parametrize(

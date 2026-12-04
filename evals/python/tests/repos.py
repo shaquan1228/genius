@@ -39,16 +39,21 @@ def repo_cases_build_tasks_whose_reference_passes(
     task = declaration.task
     checks = task.checks()
     assert checks is not None
-    assert (declaration.skill, checks.inputs) == ("improve", ("README.md", "CHANGELOG.md"))
+    (edit,) = task.reference.edits
+    assert (declaration.skill, checks.inputs, edit.path) == (
+        "improve",
+        ("README.md", "CHANGELOG.md"),
+        "README.md",
+    )
     monkeypatch.chdir(tmp_path)
     original = smoke.repo("release")
     Path("README.md").write_text(original["README.md"])
     Path("CHANGELOG.md").write_text(original["CHANGELOG.md"])
     before = verifier.verify(checks.inputs, checks=checks.stdin)["status"]
-    (edit,) = task.reference.edits
+    assert before == "failed"
     Path("README.md").write_text(edit.contents)
     after = verifier.verify(checks.inputs, checks=checks.stdin)["status"]
-    assert (edit.path, before, after) == ("README.md", "failed", "passed")
+    assert after == "passed"
 
 
 def answer_cases_grade_expected_fields(tmp_path: Path) -> None:
@@ -65,7 +70,8 @@ def answer_cases_grade_expected_fields(tmp_path: Path) -> None:
         "sure": True,
         "reason": "B is cheaper.",
     }
-    assert all(dict(task.grade_reference(verification=Verification.Unchecked())).values())
+    scores = dict(task.grade_reference(verification=Verification.Unchecked()))
+    assert scores == {"correctness": True, "scope": True}
 
 
 def cases_must_match_one_shape(tmp_path: Path) -> None:
@@ -78,10 +84,14 @@ def cases_must_match_one_shape(tmp_path: Path) -> None:
         smoke.load_cases(spec)
 
 
-def reference_edits_must_match_once_and_stay_in_scope() -> None:
+def edit_rejects_ambiguous_original_text() -> None:
     with pytest.raises(ValueError, match="occur once"):
         smoke.apply({"notes.md": "a\na\n"}, edits=(smoke.Edit(path="notes.md", old="a", new="b"),))
-    outside = smoke.RepoCase(
+
+
+@pytest.fixture
+def out_of_scope_case() -> smoke.RepoCase:
+    return smoke.RepoCase(
         id="outside",
         skill="improve",
         fixture="release",
@@ -91,10 +101,18 @@ def reference_edits_must_match_once_and_stay_in_scope() -> None:
         completion="",
         check="",
     )
+
+
+def repo_task_rejects_reference_edits_outside_scope(out_of_scope_case: smoke.RepoCase) -> None:
     with pytest.raises(ValidationError) as error:
-        smoke.repo_task(outside)
+        smoke.repo_task(out_of_scope_case)
     assert [issue.field for issue in error.value.issues] == ["reference.edits"]
-    typo = outside.model_copy(update={"edits": (smoke.Edit(path="CHANGLOG.md", old="x", new="y"),)})
+
+
+def repo_task_identifies_missing_fixture_path(out_of_scope_case: smoke.RepoCase) -> None:
+    typo = out_of_scope_case.model_copy(
+        update={"edits": (smoke.Edit(path="CHANGLOG.md", old="x", new="y"),)}
+    )
     with pytest.raises(ValueError, match=r"missing from the fixture: CHANGLOG\.md"):
         smoke.repo_task(typo)
 
