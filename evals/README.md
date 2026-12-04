@@ -3,7 +3,7 @@
 Evaluate instruction variants with [Inspect AI](https://inspect.aisi.org.uk/)
 and [Inspect SWE](https://meridianlabs-ai.github.io/inspect_swe/).
 The bundled smoke suite covers structured answers and repository edits.
-HumanEval+ and PokerBench are downloaded on demand from pinned sources.
+HumanEval+, PokerBench, and SWE-Lancer Manager are downloaded on demand from pinned sources.
 Use `uv run --project evals python -m evals.python.integrations.hugging_face.compare --help`
 to compare variants or reuse saved runs.
 
@@ -91,7 +91,7 @@ private `genius-eval-results` bucket in your HF namespace. Commit changes before
 | Setting | Usage |
 | --- | --- |
 | `EVAL_MODEL` | `openai/...`, `anthropic/...`, or `hf-inference-providers/...` |
-| `EVAL_DATASET` | `smoke` (default), `humanevalplus`, or `pokerbench` |
+| `EVAL_DATASET` | `smoke` (default), `humanevalplus`, `pokerbench`, or `swe_lancer_manager` |
 | `EVAL_LIMIT` | Maximum cases per profile; omit for the full dataset |
 | `EVAL_SAMPLE_IDS` | JSON list of unique case IDs; use instead of `EVAL_LIMIT` |
 | `EVAL_EPOCHS` | Repeats per case; the hosted launcher defaults to `1` |
