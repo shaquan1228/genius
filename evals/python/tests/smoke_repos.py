@@ -2,8 +2,8 @@ import asyncio
 from typing import NamedTuple
 
 import pytest
+from genius_bench import Outcome, Task, Verification
 from inspect_ai.util._sandbox.local import LocalSandboxEnvironment
-from kernel import Outcome, Task, Verification
 
 from evals.python import REPO_ROOT, datasets, verification
 from evals.python.datasets import smoke

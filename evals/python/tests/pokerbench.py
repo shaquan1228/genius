@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
-from kernel import Criterion, Value
+from genius_bench import Criterion, Value
 from pydantic import ValidationError
 
 from evals.python import datasets

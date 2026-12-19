@@ -5,7 +5,7 @@ import runpy
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from kernel import Reference, Verification
+from genius_bench import Reference, Verification
 
 from evals.python import datasets, verification
 from evals.python.datasets import Case

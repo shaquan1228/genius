@@ -4,7 +4,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from kernel import Criterion, SourceFile, Verifier
+from genius_bench import Criterion, SourceFile, Verifier
 
 
 def checks(*, record: str, manifest: Mapping[str, object]) -> Criterion:

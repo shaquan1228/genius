@@ -1,6 +1,6 @@
 """Private native projections for tests that inspect trusted dataset material."""
 
-from kernel import Reference, Verifier
+from genius_bench import Reference, Verifier
 
 from evals.python import datasets
 from evals.python.datasets import Case, Selection

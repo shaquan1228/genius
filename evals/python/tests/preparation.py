@@ -8,13 +8,13 @@ from typing import cast
 from unittest.mock import patch
 
 import pytest
+from genius_bench import Criterion, Instruction, Reference, Rubric, SourceFile, TextRule
 from inspect_ai import Task
 from inspect_ai import eval as inspect_eval
 from inspect_ai.log import EvalLog, read_eval_log
 from inspect_ai.scorer import CORRECT, INCORRECT
 from inspect_ai.scorer._scorer import scorer_create
 from inspect_ai.solver import generate
-from kernel import Criterion, Instruction, Reference, Rubric, SourceFile, TextRule
 
 from evals.python import datasets
 from evals.python import evaluation as evaluation_api
