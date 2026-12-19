@@ -3,7 +3,7 @@
 from operator import itemgetter
 
 import pytest
-from kernel import (
+from genius_bench import (
     REQUIRED_SCORES,
     Case,
     Criterion,

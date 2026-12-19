@@ -2,9 +2,9 @@ import json
 from collections.abc import Mapping
 from hashlib import sha256
 
+from genius_bench import source_hash
 from inspect_ai import Task, task
 from inspect_ai.model import GenerateConfig
-from kernel import source_hash
 
 import evals.python.integrations.inspect.agents as agent_adapter
 import evals.python.integrations.inspect.profiles as profile_adapter

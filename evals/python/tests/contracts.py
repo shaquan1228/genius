@@ -6,7 +6,7 @@ from typing import cast
 from unittest.mock import patch
 
 import pytest
-from kernel import SourceFile
+from genius_bench import SourceFile
 from pydantic import ValidationError
 
 from evals.python import datasets, evaluation

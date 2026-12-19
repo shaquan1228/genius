@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
+from genius_bench import REQUIRED_SCORES, source_hash
 from inspect_ai import Task as InspectTask
 from inspect_ai.log import EvalLog, EvalSample, list_eval_logs, read_eval_log
 from inspect_ai.model import get_model_info
 from inspect_ai.scorer import CORRECT
-from kernel import REQUIRED_SCORES, source_hash
 
 import evals.python.integrations.inspect.pricing as pricing_adapter
 import evals.python.integrations.inspect.profiles as profiles_adapter

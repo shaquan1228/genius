@@ -3,10 +3,10 @@
 from pathlib import Path
 from typing import Literal, TypedDict
 
+from genius_bench import Criterion, Instruction, Reference, Rubric, Task, TextRule
 from inspect_ai.log import EvalLog, EvalSample
 from inspect_ai.model import Model, ModelCost, ModelInfo, get_model, set_model_info
 from inspect_ai.scorer import CORRECT, INCORRECT
-from kernel import Criterion, Instruction, Reference, Rubric, Task, TextRule
 
 from evals.python import datasets
 from evals.python.datasets import Dataset, Declaration, humanevalplus, smoke

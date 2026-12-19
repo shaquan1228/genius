@@ -2,7 +2,7 @@ import asyncio
 import json
 import sys
 
-from kernel import Task, Verification
+from genius_bench import Task, Verification
 
 from evals.python import datasets, verification
 

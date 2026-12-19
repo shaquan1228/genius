@@ -8,7 +8,7 @@ from importlib import import_module
 from threading import RLock
 from typing import Annotated, Protocol, cast
 
-from kernel import Reference
+from genius_bench import Reference
 from pydantic import AfterValidator, validate_call
 
 from evals.python import FROZEN, Case, Declaration

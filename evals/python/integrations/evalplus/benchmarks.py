@@ -5,7 +5,7 @@ import asyncio
 import json
 from collections.abc import Sequence
 
-from kernel import Task
+from genius_bench import Task
 
 from evals.python import datasets, verification
 

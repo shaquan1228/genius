@@ -3,7 +3,7 @@
 from typing import cast
 
 import pytest
-from kernel import (
+from genius_bench import (
     Assessment,
     Criterion,
     GradingError,

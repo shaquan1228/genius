@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Annotated
 
-from kernel import SourceFile, Task
+from genius_bench import SourceFile, Task
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 FROZEN = ConfigDict(strict=True, extra="forbid", frozen=True, arbitrary_types_allowed=True)

@@ -6,8 +6,17 @@ from typing import assert_type, cast
 from unittest.mock import patch
 
 import pytest
-from kernel import Criterion, Predicate, Record, Reference, SourceFile, Task, Value, Verification
-from kernel import (
+from genius_bench import (
+    Criterion,
+    Predicate,
+    Record,
+    Reference,
+    SourceFile,
+    Task,
+    Value,
+    Verification,
+)
+from genius_bench import (
     ValidationError as DomainValidationError,
 )
 from pydantic import ValidationError

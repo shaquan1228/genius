@@ -9,7 +9,7 @@ from io import BytesIO, TextIOWrapper
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from kernel import Instruction, Reference, SourceFile, Task
+from genius_bench import Instruction, Reference, SourceFile, Task
 from pydantic import BaseModel, ConfigDict, Field
 
 from evals.python import Declaration

@@ -9,14 +9,14 @@ from typing import assert_type, cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from genius_bench import Criterion, Instruction, Reference, SourceFile, Task, Verification, Verifier
+from genius_bench import (
+    ValidationError as DomainValidationError,
+)
 from inspect_ai.util import ExecResult
 from inspect_ai.util._sandbox.docker.docker import DockerSandboxEnvironment
 from inspect_ai.util._sandbox.docker.util import ComposeProject
 from inspect_ai.util._sandbox.local import LocalSandboxEnvironment
-from kernel import Criterion, Instruction, Reference, SourceFile, Task, Verification, Verifier
-from kernel import (
-    ValidationError as DomainValidationError,
-)
 
 from evals.python import datasets, verification
 from evals.python.execution import Completion as ProcessCompletion
