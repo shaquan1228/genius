@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile
 from kernel import Instruction, Reference, SourceFile, Task
 from pydantic import BaseModel, ConfigDict, Field
 
-from evals.python import Declaration
+from evals.python import Declaration, PortableTask
 from evals.python.dataset import DatasetInfo
 from evals.python.integrations.evalplus import checks
 
@@ -41,7 +41,7 @@ def declarations(records: Iterable[str]) -> tuple[Declaration, ...]:
     return tuple(Declaration(skill="reasoning", task=task(raw)) for raw in records)
 
 
-def task(raw: str) -> Task:
+def task(raw: str) -> PortableTask:
     problem = Problem.model_validate_json(raw)
     return Task(
         id="humaneval-" + problem.task_id.split("/")[1],

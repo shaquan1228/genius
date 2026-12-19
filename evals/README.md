@@ -7,13 +7,16 @@ HumanEval+ and PokerBench are downloaded on demand from pinned sources.
 Use `uv run --project evals python -m evals.python.integrations.hugging_face.compare --help`
 to compare variants or reuse saved runs.
 
-Comparison requests use schema 2: `variants` contains two or more uniquely named
+Comparison requests use schema 3: `variants` contains two or more uniquely named
 `VariantRequest` values; `baseline` selects one name. A variant's `result_ref` reuses
 compatible saved evidence. Pass request JSON as `COMPARISON_REQUEST` or a CLI file argument.
 Reports expose `runs` and per-variant `comparisons`. `compare_summaries` accepts numeric
 `RunSummary` values from other runners; `compare_runs` reads compatible native logs.
 Single-run preparation and validation use `evaluation.prepare_run` and `evaluation.validate_run`.
-Accuracy/time verdicts require an explicit accuracy tolerance and describe observed means.
+Verdicts come only from the `measurement.objectives` you declare. Each objective names a
+metric, which direction is better, the loss it tolerates, and optionally the gain that counts.
+A variant regresses when the paired interval is surely worse than the tolerance, and improves
+when no objective can regress and at least one gain is sure. Otherwise it is inconclusive.
 The `benchmark` PR label launches independent HF jobs and reports accuracy and mean task time.
 
 ## Source layout
@@ -124,7 +127,9 @@ cases = datasets.list_cases(selection=dataset)
 
 Edit `smoke.toml` to add a smoke case, or pass your own `Declaration` records to
 `datasets.compile_dataset(cases=...)`. Each declaration pairs a Genius skill name
-with a validated native `Task`. Use `datasets.clear_cache()` to release cached
+with a validated native `Task` whose criterion is declarative. Genius Bench also accepts
+a Python check function as a criterion, but such a task cannot be exported, so it cannot
+be fingerprinted or logged, and `Declaration` rejects it. Use `datasets.clear_cache()` to release cached
 dataset snapshots. [Smoke declarations](python/datasets/smoke.toml)
 
 Genius collects the response, changed files, and verifier status in an

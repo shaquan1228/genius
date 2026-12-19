@@ -6,7 +6,7 @@ from pathlib import Path
 from kernel import Criterion, Instruction, Reference, Rubric, SourceFile, Task, TextRule, Verifier
 from pydantic import BaseModel, ConfigDict
 
-from evals.python import Declaration
+from evals.python import Declaration, PortableTask
 
 REPOS = Path(__file__).with_name("repos")
 DATA = ConfigDict(extra="forbid", frozen=True)
@@ -92,7 +92,7 @@ def _sources(files: dict[str, str]) -> list[SourceFile]:
     return [SourceFile(path=path, contents=contents) for path, contents in files.items()]
 
 
-def repo_task(case: RepoCase) -> Task:
+def repo_task(case: RepoCase) -> PortableTask:
     fixture = repo(case.fixture)
     updated = apply(fixture, edits=case.edits)
     return Task(
@@ -110,7 +110,7 @@ def repo_task(case: RepoCase) -> Task:
     )
 
 
-def answer_task(case: AnswerCase) -> Task:
+def answer_task(case: AnswerCase) -> PortableTask:
     return Task(
         id=case.id,
         fixture=[],
@@ -126,7 +126,7 @@ def answer_task(case: AnswerCase) -> Task:
     )
 
 
-def task(case: RepoCase | AnswerCase) -> Task:
+def task(case: RepoCase | AnswerCase) -> PortableTask:
     return repo_task(case) if isinstance(case, RepoCase) else answer_task(case)
 
 

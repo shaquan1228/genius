@@ -201,6 +201,20 @@ def declarations_reject_invalid_skill_names(skill: str) -> None:
         Declaration(skill=skill, task=_declaration().task)
 
 
+def declarations_reject_check_functions_they_cannot_fingerprint() -> None:
+    task = _declaration(code=False).task
+    checked = Task(
+        id=task.id,
+        fixture=task.fixture,
+        instruction=task.instruction,
+        criterion=lambda outcome: outcome.response == "ready",
+        allowed_files=task.allowed_files,
+        reference=task.reference,
+    )
+    with pytest.raises(ValidationError, match="declarative criterion"):
+        Declaration(skill="reasoning", task=checked)  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [

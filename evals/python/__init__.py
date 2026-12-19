@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Annotated
 
-from kernel import SourceFile, Task
+from kernel import Criterion, CriterionVariant, SourceFile, Task
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 FROZEN = ConfigDict(strict=True, extra="forbid", frozen=True, arbitrary_types_allowed=True)
@@ -49,12 +49,23 @@ class Case:
     files: tuple[SourceFile, ...]
 
 
+# A task whose criterion is declarative, so it can be exported, compared and fingerprinted.
+PortableTask = Task[CriterionVariant]
+
+
+def _portable(task: PortableTask) -> PortableTask:
+    # Datasets fingerprint and log their tasks, which a host-language check cannot export.
+    if not isinstance(task.criterion, Criterion):
+        raise ValueError("Declarations need a declarative criterion, not a check function")
+    return task
+
+
 class Declaration(BaseModel):
     """A native task and the Genius skill it evaluates."""
 
     model_config = FROZEN
     skill: str = Field(pattern=r"^[a-z][a-z0-9-]*$")
-    task: Task
+    task: Annotated[PortableTask, AfterValidator(_portable)]
 
     def project(self) -> Case:
         case = self.task.project()

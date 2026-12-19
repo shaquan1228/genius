@@ -357,6 +357,7 @@ def integrations_import_public_namespaces_or_owned_types(path: Path) -> None:
         "REPO_ROOT",
         "Case",
         "Declaration",
+        "PortableTask",
         "Experiment",
         "Profile",
     }
