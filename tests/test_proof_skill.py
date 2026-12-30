@@ -63,6 +63,16 @@ class ProveIt(unittest.TestCase):
         self.assertEqual(self.settle().returncode, 2)
         self.assertEqual(self.run_prove("cover", "proof", "the total", "promised", "missing").returncode, 2)
 
+    def test_cover_requires_a_recorded_promise_name(self):
+        self.assertEqual(self.predict().returncode, 0)
+        (self.kept.parent / "unfinished").mkdir()
+        request = self.work / "proof/request"
+        for name in ("..", "total/asked", "unfinished"):
+            with self.subTest(name=name):
+                result = self.run_prove("cover", "proof", "extra", "promised", name)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(request.read_text(), "  promised: the total (total)\n")
+
     def test_the_verdict_says_what_is_missing_and_what_was_tried(self):
         self.predict()
         self.assertIn("NOT TESTED", self.settle().stdout)

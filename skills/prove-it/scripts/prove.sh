@@ -42,10 +42,14 @@ observe() {
   echo "$result"
 }
 
+require_name() {
+  [[ $1 =~ ^[a-z0-9-]+$ ]] || fail "NAME may use only a-z, 0-9 and -"
+}
+
 predict() {
   [[ $# -eq 5 ]] || fail "predict needs FOLDER NAME SENTENCE CHECK COUNTEREXAMPLE"
   local folder=$1 name=$2 sentence=$3 check=$4 counterexample=$5
-  [[ $name =~ ^[a-z0-9-]+$ ]] || fail "NAME may use only a-z, 0-9 and -"
+  require_name "$name"
   [[ -x $check && -f $check ]] || fail "CHECK must be an executable file: $check"
   [[ -e $counterexample ]] || fail "COUNTEREXAMPLE does not exist: $counterexample"
   local promise=$folder/promises/$name
@@ -66,7 +70,12 @@ cover() {
   local folder=$1 part=$2 status=$3 detail=$4
   [[ -n $part && -n $detail && $part$detail != *$'\n'* ]] || fail "PART and NAME-OR-REASON must each be one line"
   case $status in
-    promised) [[ -e $folder/promises/$detail ]] || fail "no promise is named $detail" ;;
+    promised)
+      require_name "$detail"
+      if [[ ! -d $folder/promises/$detail ]] || ! grep -q "^$detail " "$folder/promised"; then
+        fail "no promise is named $detail"
+      fi
+      ;;
     impossible | left-out) ;;
     *) fail "STATUS must be promised, impossible or left-out" ;;
   esac
