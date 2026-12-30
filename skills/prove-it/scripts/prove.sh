@@ -86,12 +86,20 @@ cover() {
 # Run every promise's check on a tester's fake. One "no" is enough to stop it.
 try() {
   [[ $# -eq 2 ]] || fail "try needs FOLDER FAKE"
-  local folder=$1 fake=$2 name rest stopped=""
+  local folder=$1 fake=$2 name rest stopped="" unanswered=""
   [[ -e $fake ]] || fail "FAKE does not exist: $fake"
   [[ -s $folder/promised ]] || fail "nothing was promised in $folder"
   while read -r name rest <&3; do
-    [[ $(answer "$folder/promises/$name/asked/check" "$fake") == True ]] || stopped+=" $name"
+    case $(answer "$folder/promises/$name/asked/check" "$fake") in
+      True) ;;
+      False) stopped+=" $name" ;;
+      None) unanswered+=" $name" ;;
+    esac
   done 3< "$folder/promised"
+  if [[ -n $unanswered ]]; then
+    echo "prove: no answer for $fake from:$unanswered" >&2
+    [[ -n $stopped ]] || return 2
+  fi
   local outcome="GOT THROUGH"
   [[ -z $stopped ]] || outcome="stopped by$stopped"
   echo "  $fake: $outcome" | tee -a "$folder/fakes"

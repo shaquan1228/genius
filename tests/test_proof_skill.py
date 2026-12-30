@@ -88,6 +88,35 @@ class ProveIt(unittest.TestCase):
         self.assertIn("padded: GOT THROUGH\n", result.stdout)
         self.assertNotIn("NOT TESTED", result.stdout)
 
+    def test_try_requires_an_answer_before_reporting_a_fake_as_stopped(self):
+        check = 'if grep -q 50 "$1"; then echo false; else cat "$1"; fi'
+        self.assertEqual(self.predict(check).returncode, 0)
+        self.write("fake", "maybe\n")
+        result = self.run_prove("try", "proof", "fake")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("total", result.stderr)
+        self.assertFalse((self.work / "proof/fakes").exists())
+
+    def test_try_does_not_count_a_crash_as_a_rejection(self):
+        check = 'echo false; grep -q 50 "$1"'
+        self.assertEqual(self.predict(check).returncode, 0)
+        result = self.run_prove("try", "proof", "deliverable")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("total", result.stderr)
+        self.assertFalse((self.work / "proof/fakes").exists())
+
+    def test_try_names_only_checks_that_rejected_the_fake(self):
+        self.assertEqual(self.predict().returncode, 0)
+        check = self.write("second", '#!/bin/sh\necho false\ntest "$1" = near-miss\n')
+        check.chmod(0o755)
+        second = self.run_prove("predict", "proof", "other", "Another promise.", check, "near-miss")
+        self.assertEqual(second.returncode, 0)
+        self.write("fake", "total: 40\n")
+        result = self.run_prove("try", "proof", "fake")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("no answer for fake from: other", result.stderr)
+        self.assertEqual((self.work / "proof/fakes").read_text(), "  fake: stopped by total\n")
+
     def test_a_wrong_deliverable_is_refused(self):
         self.predict()
         self.assert_refused(self.settle("near-miss"))
