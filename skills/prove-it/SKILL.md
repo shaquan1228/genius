@@ -12,7 +12,7 @@ Take the request, or the current work if none is given. Predict the deliverable 
 ## Context
 
 - `scripts/prove.sh` records promises, runs their checks, and asks Bend for the verdict. Run it without arguments for usage. It needs `bend` 2, and rechecks with `lean` if that is installed.
-- `scripts/deliverable.bend` defines done with the Genius proofs. Every promise needs a recorded answer from its own check: true for the deliverable, false for a counterexample. This is GNS-004.
+- `scripts/LAWS.bend` says what done means, for every possible record. Every promise needs evidence, as GNS-004 requires. One bad answer is final. An answer about anything else changes nothing.
 - `../../docs/postulates/001-THE-LOOP-IS-EPISTEMOLOGY.md` is the stance: reasoning gives a hypothesis, and only an observation settles it.
 - Bend proves that the recorded answers meet the promises. It cannot tell whether a promise is the right one, or whether its check really tests its sentence. The user judges both, so keep them readable.
 
@@ -24,7 +24,7 @@ Take the request, or the current work if none is given. Predict the deliverable 
 - Observe the deliverable itself. A check of your own summary, log, or claim proves nothing.
 - The counterexample is a near miss: what a plausible but wrong attempt would hand over. An empty or unrelated file is not one.
 - When only judgment can settle a sentence, the check asks someone who did not produce the deliverable, and you say who. A fresh agent that sees only the deliverable counts. If nobody can answer, leave it as a hypothesis and do not promise it.
-- Do not settle the same deliverable again in the hope of a different answer. `attempts.log` in the folder keeps every try.
+- A "no" about a deliverable is permanent. Change the deliverable, or report the refusal.
 - Never edit the folder that `prove.sh` writes. To change a promise, start a new folder and report what changed and why.
 - Without `PROVED` from `prove.sh`, the work is not proven. Say so.
 
