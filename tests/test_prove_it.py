@@ -37,7 +37,10 @@ class ProveIt(unittest.TestCase):
     def predict(self, body=TOTALS_60):
         check = self.write("check", f"#!/bin/sh\n{body}\n")
         check.chmod(0o755)
-        return self.run_prove("predict", "proof", "total", "The total is 60.", check, "near-miss")
+        result = self.run_prove("predict", "proof", "total", "The total is 60.", check, "near-miss")
+        if result.returncode == 0:
+            self.run_prove("cover", "proof", "the total", "promised", "total")
+        return result
 
     def settle(self, deliverable="deliverable"):
         return self.run_prove("settle", "proof", deliverable)
@@ -53,6 +56,27 @@ class ProveIt(unittest.TestCase):
         result = self.settle()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PROVED: the promises above", result.stdout)
+
+    def test_the_request_must_be_accounted_for(self):
+        self.predict()
+        (self.work / "proof/request").unlink()
+        self.assertEqual(self.settle().returncode, 2)
+        self.assertEqual(self.run_prove("cover", "proof", "the total", "promised", "missing").returncode, 2)
+
+    def test_the_verdict_says_what_is_missing_and_what_was_tried(self):
+        self.predict()
+        self.assertIn("NOT TESTED", self.settle().stdout)
+        self.run_prove("cover", "proof", "last year's total", "impossible", "the file is gone")
+        self.write("padded", "total: 60\ntotal: 50\n")
+        self.run_prove("try", "proof", "near-miss")
+        self.run_prove("try", "proof", "padded")
+        result = self.settle()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("impossible: last year's total (the file is gone)", result.stdout)
+        self.assertIn("BUT NOT EVERYTHING ASKED FOR: 1 part", result.stdout)
+        self.assertIn("near-miss: stopped by total\n", result.stdout)
+        self.assertIn("padded: GOT THROUGH\n", result.stdout)
+        self.assertNotIn("NOT TESTED", result.stdout)
 
     def test_a_wrong_deliverable_is_refused(self):
         self.predict()
