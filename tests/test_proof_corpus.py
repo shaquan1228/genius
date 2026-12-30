@@ -80,7 +80,7 @@ class Corpus(unittest.TestCase):
         )
         self.assertTrue(sources)
         sources.append(ROOT / "docs/proofs/reasoning/example.bend")
-        sources.append(ROOT / "skills/prove-it/scripts/deliverable.bend")
+        sources.append(ROOT / "skills/prove-it/scripts/PROOF.bend")
         sources.append(ROOT / "tests/fixtures/proofs/trace.bend")
         sources.append(ROOT / "tests/fixtures/proofs/ranked_lookup.bend")
         sources.append(ROOT / "tests/fixtures/proofs/external_output.bend")

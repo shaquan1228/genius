@@ -1,4 +1,4 @@
-"""An honest deliverable is proved, and each way to fake one is refused."""
+"""The script gives Bend a true record. LAWS.bend covers what that record can prove."""
 
 import os
 import shutil
@@ -64,33 +64,6 @@ class ProveIt(unittest.TestCase):
                 self.assertEqual(self.predict(body).returncode, 2)
                 self.assertFalse(self.kept.exists())
 
-    def test_a_promise_cannot_be_replaced(self):
-        self.predict()
-        self.assertEqual(self.predict().returncode, 2)
-
-    def test_nothing_promised_is_not_proved(self):
-        (self.work / "proof/promises").mkdir(parents=True)
-        self.assertEqual(self.settle().returncode, 2)
-
-    def test_a_softer_check_swapped_in_later_is_refused(self):
-        self.predict()
-        (self.kept / "asked/check").write_text('#!/bin/sh\ngrep -q 50 "$1" && echo false || echo true\n')
-        self.write("deliverable", "total: 61\n")
-        self.assert_refused(self.settle())
-
-    def test_a_sentence_reworded_later_is_refused(self):
-        self.predict()
-        (self.kept / "asked/sentence").write_text("The total is right for every year.\n")
-        self.assert_refused(self.settle())
-
-    def test_each_attempt_is_kept(self):
-        self.predict()
-        self.settle("near-miss")
-        self.settle()
-        attempts = (self.work / "proof/attempts.log").read_text()
-        self.assertEqual(attempts.count("NOT PROVED: "), 1)
-        self.assertEqual(attempts.count("PROVED: the promises above"), 1)
-
     def test_a_plugin_folder_named_by_version_works(self):
         root = PROVE.parents[3]
         installed = self.work / "1.2.0"
@@ -105,17 +78,20 @@ class ProveIt(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_a_counterexample_swapped_in_later_is_refused(self):
-        self.predict()
-        (self.kept / "counterexample").write_text("unrelated\n")
-        self.assert_refused(self.settle())
 
-    def test_a_check_that_edits_the_deliverable_is_refused(self):
-        self.predict('grep -q 60 "$1" && echo edited >> "$1" && echo true || echo false')
-        self.assert_refused(self.settle())
+    def test_the_record_names_exactly_what_ran(self):
+        for changed in ("asked/sentence", "asked/check", "counterexample"):
+            with self.subTest(changed=changed):
+                shutil.rmtree(self.work / "proof", ignore_errors=True)
+                self.predict()
+                with (self.kept / changed).open("a") as file:
+                    file.write("\n")
+                self.assert_refused(self.settle())
 
-    def test_a_check_that_cannot_tell_is_refused(self):
-        self.predict('grep -q 50 "$1" && echo false')
+    def test_the_record_keeps_every_answer(self):
+        self.predict('grep -q 50 "$1" && echo false || { test -e again && echo true || echo false; }')
+        self.assert_refused(self.settle())
+        self.write("again", "")
         self.assert_refused(self.settle())
 
 
