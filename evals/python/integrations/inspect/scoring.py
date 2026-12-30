@@ -1,14 +1,11 @@
 import json
+import re
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from functools import partial, wraps
 from typing import cast
 
-from inspect_ai.model import ChatMessageAssistant
-from inspect_ai.scorer import CORRECT, INCORRECT, Score, Scorer, Target, accuracy, scorer, stderr
-from inspect_ai.solver import TaskState
-from inspect_ai.util import sandbox
-from kernel import (
+from genius_bench import (
     NESTING_LIMIT,
     REQUIRED_SCORES,
     Assessment,
@@ -17,24 +14,46 @@ from kernel import (
     Value,
     Verification,
 )
+from inspect_ai.model import ChatMessageAssistant
+from inspect_ai.scorer import CORRECT, INCORRECT, Score, Scorer, Target, accuracy, scorer, stderr
+from inspect_ai.solver import TaskState
+from inspect_ai.util import sandbox
 from pydantic import JsonValue
 
 import evals.python.integrations.inspect.environments as environments_adapter
 import evals.python.integrations.inspect.workspace as workspace_adapter
-from evals.python import datasets, verification
-from evals.python.datasets import Dataset
+from evals.python import datasets, routing, verification
+from evals.python.datasets import Dataset, Declaration
+from evals.python.routing import Call
 
 WORKSPACE = "workspace/"
 # The kernel bounds value nesting, and its observation record takes the first level.
 NESTING = NESTING_LIMIT - 1
 
 
+def decode_reply(text: str) -> JsonValue:
+    """Decode a reply that is only JSON, optionally fenced; anything else is a null response."""
+    text = text.strip()
+    fenced = text.startswith("```json\n") and text.endswith("\n```")
+    with suppress(ValueError, RecursionError):
+        return cast(JsonValue, json.loads(text[8:-4] if fenced else text))
+    return None
+
+
 def decode_response(text: str) -> JsonValue:
-    """Decode a JSON reply, or the final paragraph after prose; anything else is a null response."""
-    for candidate in (text.strip(), text.rsplit("\n\n", 1)[-1].strip()):
-        fenced = candidate.startswith("```json\n") and candidate.endswith("\n```")
+    """Decode a JSON reply, or the object that ends it after prose or leaked reasoning."""
+    reply = decode_reply(text)
+    return final_object(text) if reply is None else reply
+
+
+def final_object(text: str) -> JsonValue:
+    """The outermost JSON object that ends the text, or null when none does."""
+    text = text.strip().removesuffix("\n```")
+    for start in (match.start() for match in re.finditer("{", text)):
         with suppress(ValueError, RecursionError):
-            return cast(JsonValue, json.loads(candidate[8:-4] if fenced else candidate))
+            value, end = json.JSONDecoder().raw_decode(text, start)
+            if end == len(text):
+                return cast(JsonValue, value)
     return None
 
 
@@ -106,6 +125,15 @@ def with_failure(explanation: str, *, failure: str | None) -> str:
     return f"Agent process crashed: {failure}\n\n{explanation}"
 
 
+def declaration(state: TaskState, *, dataset: Dataset | None) -> Declaration:
+    selected = datasets.load_dataset(
+        selection=dataset
+        if dataset is not None
+        else cast(str, state.metadata.get("dataset", "smoke"))
+    )
+    return selected.records[str(state.metadata["case_id"])]
+
+
 async def score_sample(  # noqa: PLR0917 - Inspect calls scorers positionally
     state: TaskState, target: Target, *, dataset: Dataset | None = None
 ) -> Score:
@@ -113,12 +141,7 @@ async def score_sample(  # noqa: PLR0917 - Inspect calls scorers positionally
     completion = state.output.completion
     changed = tuple(sorted(map(workspace_path, await workspace_adapter.changed_files(state))))
     current = sandbox()
-    selected = datasets.load_dataset(
-        selection=dataset
-        if dataset is not None
-        else cast(str, state.metadata.get("dataset", "smoke"))
-    )
-    task = selected.records[str(state.metadata["case_id"])].task
+    task = declaration(state, dataset=dataset).task
     evidence = await verification.verify(
         task.checks(),
         agent=environments_adapter.environment(current),
@@ -147,6 +170,7 @@ async def score_sample(  # noqa: PLR0917 - Inspect calls scorers positionally
             },
             "verifier_metadata": evidence.metadata_json(),
             "changed_files": changed,
+            "only_json": decode_reply(completion) is not None,
             "facts": facts,
             "unrepresentable": unrepresentable({"response": response, **facts}),
             "agent_failure": failure,
@@ -163,3 +187,25 @@ def evaluation() -> Scorer:
 def bound_evaluation(*, dataset: Dataset) -> Scorer:
     # Copy only the public registration; private inputs stay in the bound callback.
     return wraps(evaluation())(partial(score_sample, dataset=dataset))
+
+
+async def score_route(  # noqa: PLR0917 - Inspect calls scorers positionally
+    state: TaskState, target: Target, *, dataset: Dataset | None = None
+) -> Score:
+    """Grade the agent's skill choice, separately from the kernel's grade."""
+    calls = cast(list[Call], trace(state))
+    route = routing.assess(calls, declaration=declaration(state, dataset=dataset))
+    return Score(
+        value=CORRECT if route.passed else INCORRECT,
+        answer=route.observed,
+        explanation=f"Loaded {route.observed}; accepts {', '.join(route.accepted)}",
+    )
+
+
+@scorer(metrics=[accuracy(), stderr()])
+def route() -> Scorer:
+    return score_route
+
+
+def bound_route(*, dataset: Dataset) -> Scorer:
+    return wraps(route())(partial(score_route, dataset=dataset))

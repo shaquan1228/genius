@@ -51,7 +51,8 @@ def between_variance_is_truncated_at_zero() -> None:
     result = estimation.estimates(
         {"a": ({"x": 0}, {"x": 1}), "b": ({"x": 0}, {"x": 1})}, confidence=0.95
     )["x"]
-    assert (result.between, result.within) == (0, 0.5)
+    assert result.between == 0
+    assert result.within == 0.5
 
 
 @pytest.mark.parametrize(
@@ -104,31 +105,22 @@ SPEED = {
 }
 
 
-def _run(accuracy: Sequence[float], *, seconds: Sequence[float]) -> RunSummary:
-    return RunSummary(
-        trials={
-            f"case-{index}": ({"accuracy": correct, "seconds": elapsed},)
-            for index, (correct, elapsed) in enumerate(zip(accuracy, seconds, strict=True))
-        },
-        created_at="test",
-    )
-
-
-def _compare(
-    accuracy: Sequence[float], *, shift: Sequence[float], objectives: dict[str, Objective]
-) -> ComparisonReport:
+def _paired_runs(accuracy: Sequence[float], *, shift: Sequence[float]) -> dict[str, RunSummary]:
     seconds = BASE_SECONDS[: len(accuracy)]
-    return comparison.compare_summaries(
-        {
-            "base": _run((1,) * len(accuracy), seconds=seconds),
-            "candidate": _run(
-                accuracy,
-                seconds=[base + delta for base, delta in zip(seconds, shift, strict=False)],
-            ),
-        },
-        baseline="base",
-        measurement=Measurement(objectives=objectives),
-    )
+    candidate = [base + delta for base, delta in zip(seconds, shift, strict=False)]
+    return {
+        name: RunSummary(
+            trials={
+                f"case-{index}": ({"accuracy": correct, "seconds": elapsed},)
+                for index, (correct, elapsed) in enumerate(zip(scores, times, strict=True))
+            },
+            created_at="test",
+        )
+        for name, scores, times in (
+            ("base", (1,) * len(accuracy), seconds),
+            ("candidate", accuracy, candidate),
+        )
+    }
 
 
 @pytest.mark.parametrize(
@@ -143,6 +135,16 @@ def _compare(
         ((1,) * 8, FASTER, {}, "inconclusive"),
         ((1,), FASTER, SPEED, "inconclusive"),
     ],
+    ids=[
+        "faster",
+        "accuracy-regression",
+        "slower",
+        "noisy-speed",
+        "small-gain",
+        "uncertain-accuracy",
+        "no-objectives",
+        "single-case",
+    ],
 )
 def verdicts_require_intervals_to_exclude_acceptable_change(
     accuracy: Sequence[float],
@@ -151,7 +153,11 @@ def verdicts_require_intervals_to_exclude_acceptable_change(
     objectives: dict[str, Objective],
     expected: str,
 ) -> None:
-    report = _compare(accuracy, shift=shift, objectives=objectives)
+    report = comparison.compare_summaries(
+        _paired_runs(accuracy, shift=shift),
+        baseline="base",
+        measurement=Measurement(objectives=objectives),
+    )
     assert report.comparisons["candidate"].verdict == expected
 
 
@@ -186,14 +192,23 @@ def any_metric_can_gate_a_verdict(objectives: dict[str, Objective], *, expected:
 
 
 def noisy_mean_gain_is_not_an_improvement() -> None:
-    contrast = _compare((1,) * 8, shift=(-10, 6) * 4, objectives=SPEED).comparisons["candidate"]
+    contrast = comparison.compare_summaries(
+        _paired_runs((1,) * 8, shift=(-10, 6) * 4),
+        baseline="base",
+        measurement=Measurement(objectives=SPEED),
+    ).comparisons["candidate"]
     seconds = contrast.estimates["seconds"]
     assert seconds.interval is not None
-    assert (seconds.mean, seconds.interval[0] < 0 < seconds.interval[1]) == (-2, True)
+    assert seconds.mean == -2
+    assert seconds.interval[0] < 0 < seconds.interval[1]
 
 
 def reports_carry_estimates_and_their_method() -> None:
-    report = _compare((1,) * 8, shift=FASTER, objectives=SPEED)
+    report = comparison.compare_summaries(
+        _paired_runs((1,) * 8, shift=FASTER),
+        baseline="base",
+        measurement=Measurement(objectives=SPEED),
+    )
     rendered = comparison.render_report(report)
     assert all(
         text in rendered
@@ -207,6 +222,13 @@ def reports_carry_estimates_and_their_method() -> None:
         )
     )
     assert ComparisonReport.model_validate_json(report.model_dump_json()) == report
+
+
+def reports_explain_verdicts_without_objectives() -> None:
     assert "Objectives: none, so every verdict is inconclusive." in comparison.render_report(
-        _compare((1,) * 8, shift=FASTER, objectives={})
+        comparison.compare_summaries(
+            _paired_runs((1,) * 8, shift=FASTER),
+            baseline="base",
+            measurement=Measurement(objectives={}),
+        )
     )

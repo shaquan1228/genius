@@ -5,12 +5,13 @@ The kernel owns grading semantics; these records own the Genius policy it leaves
 
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Annotated
+from typing import Annotated, Literal
 
-from kernel import SourceFile, Task
+from genius_bench import SourceFile, Task
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 FROZEN = ConfigDict(strict=True, extra="forbid", frozen=True, arbitrary_types_allowed=True)
+SkillName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -50,24 +51,38 @@ class Case:
 
 
 class Declaration(BaseModel):
-    """A native task and the Genius skill it evaluates."""
+    """A native task and the Genius skill it evaluates.
+
+    Routing accepts only `skill` unless `accepted_skills` lists others; `none` accepts
+    loading no skill.
+    """
 
     model_config = FROZEN
-    skill: str = Field(pattern=r"^[a-z][a-z0-9-]*$")
+    skill: SkillName
     task: Task
+    accepted_skills: tuple[SkillName, ...] = ()
 
     def project(self) -> Case:
         case = self.task.project()
         return Case(case_id=case.case_id, skill=self.skill, prompt=case.prompt, files=case.files)
 
 
+type Placement = Literal["instructions", "discoverable"]
+
+
 class Profile(BaseModel):
-    """One instruction variant delivered to the candidate."""
+    """One instruction variant delivered to the candidate.
+
+    `instructions` placement copies documents beside the workspace for the preamble to
+    name. `discoverable` installs them where the agent finds skills itself, so the agent
+    chooses which skill to load.
+    """
 
     model_config = FROZEN
     name: Identifier
     preamble: str
     instructions: Instructions
+    placement: Placement = "instructions"
 
 
 BASELINE = Profile(name="baseline", preamble="", instructions=())
@@ -76,6 +91,9 @@ GENIUS = Profile(
     preamble="Read ../instructions/skills/{skill}/SKILL.md and its referenced files. Apply that "
     "skill to this task.\n\n",
     instructions=("docs", "skills"),
+)
+ROUTING = Profile(
+    name="routing", preamble="", instructions=("docs", "skills"), placement="discoverable"
 )
 
 

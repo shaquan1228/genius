@@ -1,12 +1,14 @@
 """Check dollar accounting without contacting a model provider."""
 
 import asyncio
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from inspect_ai import Task, eval_async
 from inspect_ai.dataset import Sample
+from inspect_ai.log import EvalSample
 from inspect_ai.model import (
     ChatCompletionChoice,
     ChatMessageAssistant,
@@ -109,8 +111,15 @@ def explicit_routed_prices_override_vendor_defaults() -> None:
         assert pricing.configure(model, request=request) == _rates().model_dump()
 
 
-@pytest.mark.parametrize("limit", [0.004, 0.01])
-def native_cost_limit_records_usage_and_blocks_next_tool(limit: float, *, tmp_path: Path) -> None:
+@dataclass(frozen=True)
+class CostRun:
+    status: str
+    sample: EvalSample
+    dispatched: list[str]
+
+
+@pytest.fixture
+def cost_run(limit: float, *, tmp_path: Path) -> CostRun:
     dispatched: list[str] = []
 
     @tool
@@ -152,23 +161,33 @@ def native_cost_limit_records_usage_and_blocks_next_tool(limit: float, *, tmp_pa
         cost_limit=limit,
     )
 
-    async def run() -> None:
-        logs = await eval_async(task, model=model, log_dir=str(tmp_path), ctl_server=False)
-        assert logs[0].status == "success"
-        samples = logs[0].samples
-        assert samples is not None
-        assert len(samples) == 1
-        sample = samples[0]
-        if limit < 0.0047:
-            assert sample.limit is not None
-            assert sample.limit.type == "cost"
-        else:
-            assert sample.limit is None
-        assert sample.error is None
-        usage = sample.model_usage[str(model)]
-        assert usage.total_cost == pytest.approx(0.0047)
-        assert usage.input_tokens_cache_read == 2000
-        assert usage.input_tokens_cache_write == 500
+    logs = asyncio.run(eval_async(task, model=model, log_dir=str(tmp_path), ctl_server=False))
+    (log,) = logs
+    (sample,) = log.samples or []
+    return CostRun(status=log.status, sample=sample, dispatched=dispatched)
 
-    asyncio.run(run())
-    assert dispatched == ([] if limit < 0.0047 else ["executed"])
+
+@pytest.mark.parametrize(
+    ("limit", "expected_limit", "expected_calls"),
+    [
+        pytest.param(0.004, "cost", [], id="over-budget"),
+        pytest.param(0.01, None, ["executed"], id="within-budget"),
+    ],
+)
+def cost_limit_controls_tool_dispatch(
+    cost_run: CostRun, *, expected_limit: str | None, expected_calls: list[str]
+) -> None:
+    assert cost_run.status == "success"
+    limit = cost_run.sample.limit
+    actual_limit = limit.type if limit is not None else None
+    assert actual_limit == expected_limit
+    assert cost_run.dispatched == expected_calls
+
+
+@pytest.mark.parametrize("limit", [0.004, 0.01], ids=["over-budget", "within-budget"])
+def cost_limit_records_billed_usage(cost_run: CostRun) -> None:
+    assert cost_run.sample.error is None
+    usage = cost_run.sample.model_usage["mockllm/pricing-limit"]
+    assert usage.total_cost == pytest.approx(0.0047)
+    assert usage.input_tokens_cache_read == 2000
+    assert usage.input_tokens_cache_write == 500

@@ -3,12 +3,12 @@
 from collections.abc import Awaitable, Callable
 from typing import Literal, cast
 
+from genius_bench import Reference
 from inspect_ai.agent import Agent, AgentState, agent
 from inspect_ai.model import ChatMessage, ChatMessageUser, GenerateConfig, ModelOutput
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.tool import ToolChoice, ToolInfo
 from inspect_ai.util import sandbox
-from kernel import Reference
 
 from evals.python.integrations.inspect.workspace import GIT_IDENTITY, execute
 from evals.python.tests.declarations import _reference_files, _reference_text

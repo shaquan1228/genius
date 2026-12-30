@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
+from genius_bench import REQUIRED_SCORES, source_hash
 from inspect_ai import Task as InspectTask
 from inspect_ai.log import EvalLog, EvalSample, list_eval_logs, read_eval_log
 from inspect_ai.model import get_model_info
 from inspect_ai.scorer import CORRECT
-from kernel import REQUIRED_SCORES, source_hash
 
 import evals.python.integrations.inspect.pricing as pricing_adapter
 import evals.python.integrations.inspect.profiles as profiles_adapter
@@ -128,11 +128,8 @@ def read_run(directory: Path) -> EvalLog:
 def _complete(log: EvalLog, *, settings: EvaluationSettings) -> None:
     spec = evaluation.resolve_experiment(settings)
     expected = set(product([log.eval.task], settings.sample_ids or (), range(1, spec.epochs + 1)))
-    summary = completeness.report([log], expected=expected)
-    if completeness.failed(summary):
-        raise ValueError(
-            f"Incomplete evaluation evidence for {log.eval.task}: {json.dumps(summary)}"
-        )
+    if completeness.failed(completeness.report([log], expected=expected)):
+        raise ValueError("Incomplete evaluation evidence")
     for sample in log.samples or []:
         elapsed(sample)
 
@@ -183,7 +180,23 @@ def trial(sample: EvalSample) -> Metrics:
         "cutoff": float(sample.limit is not None),
         "unrepresentable": float(bool(metadata.get("unrepresentable"))),
         **{name: float(passed) for name, passed in checks(metadata.get("assessment", {}))},
+        **reply_format(metadata),
+        **skill_choice(sample),
     }
+
+
+def reply_format(metadata: Mapping[str, Any]) -> Metrics:
+    """Whether an answer case replied with only JSON; code cases and older runs have none."""
+    answered = metadata.get("verification", {}).get("status") == "unchecked"
+    return (
+        {"only_json": float(metadata["only_json"])} if answered and "only_json" in metadata else {}
+    )
+
+
+def skill_choice(sample: EvalSample) -> Metrics:
+    """The graded skill choice."""
+    score = (sample.scores or {}).get("route")
+    return {} if score is None else {"route.skill": float(score.value == CORRECT)}
 
 
 def trials(log: EvalLog) -> Trials:

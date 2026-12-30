@@ -6,7 +6,7 @@ from functools import cached_property
 from types import MappingProxyType
 from typing import Annotated
 
-from kernel import source_hash
+from genius_bench import source_hash
 from pydantic import AfterValidator, BaseModel, Field, PlainSerializer
 
 from evals.python import FROZEN, Case, Declaration

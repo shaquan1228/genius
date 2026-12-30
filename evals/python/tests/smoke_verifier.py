@@ -32,6 +32,16 @@ SOLUTION = "def total(items): return sum(price * quantity for price, quantity in
         ('print("debug", end="")\n' + SOLUTION, "passed"),
         ("import sys\nsys.stdout.buffer.write(b'\\xff\\n')\n" + SOLUTION, "passed"),
     ],
+    ids=[
+        "reference",
+        "wrong-total",
+        "syntax-error",
+        "runtime-error",
+        "system-exit",
+        "process-exit",
+        "debug-output",
+        "binary-output",
+    ],
 )
 def private_checker_classifies_candidate_behavior(
     source: str, *, status: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -44,7 +54,8 @@ def private_checker_classifies_candidate_behavior(
 def child_does_not_receive_outer_completion_marker(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GENIUS_VERIFIER_MARKER", "outer-private-marker")
     result = verifier.run("import os\nprint('GENIUS_VERIFIER_MARKER' in os.environ)")
-    assert (result.returncode, result.stdout) == (0, "False\n")
+    assert result.returncode == 0
+    assert result.stdout == "False\n"
 
 
 @pytest.mark.parametrize("failure", [None, RuntimeError("checker failed")])
@@ -116,15 +127,17 @@ def terminating_checker_reaps_candidate_child(tmp_path: Path) -> None:
         text=True,
         env={**os.environ, "GENIUS_VERIFIER_MARKER": "outer"},
     ) as process:
-        with pytest.raises(subprocess.TimeoutExpired):
-            process.communicate(input=checks, timeout=0.1)
-        child_pid = _wait_for_pid(pidfile)
         try:
-            process.terminate()
-            process.wait(timeout=5)
-            with pytest.raises(ProcessLookupError):
-                os.kill(child_pid, 0)
+            with pytest.raises(subprocess.TimeoutExpired):
+                process.communicate(input=checks, timeout=0.1)
+            child_pid = _wait_for_pid(pidfile)
+            try:
+                process.terminate()
+                process.wait(timeout=5)
+                with pytest.raises(ProcessLookupError):
+                    os.kill(child_pid, 0)
+            finally:
+                with suppress(ProcessLookupError):
+                    os.kill(child_pid, signal.SIGKILL)
         finally:
-            process.kill()
-            with suppress(ProcessLookupError):
-                os.kill(child_pid, signal.SIGKILL)
+            process.terminate()

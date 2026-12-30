@@ -1,15 +1,14 @@
 """Exercise independent instruction variants through the real task builder."""
 
+import base64
 from pathlib import Path
-from typing import cast
 
 import pytest
-from inspect_ai.dataset import Sample
+from inspect_ai.dataset import Dataset
 
 from evals.python import evaluation
 from evals.python.evaluation import EvaluationSettings, VariantSettings
 from evals.python.integrations.inspect import evaluation as runner
-from evals.python.integrations.inspect.profiles import inline_file
 
 
 def selected_variant_uses_its_own_snapshot(tmp_path: Path) -> None:
@@ -21,12 +20,22 @@ def selected_variant_uses_its_own_snapshot(tmp_path: Path) -> None:
         evaluation.resolve_settings(epochs=2),
         request=EvaluationSettings(model="mockllm/model", variant=variant),
     )
-    assert [task.name for task in tasks] == ["treatment"]
-    assert tasks[0].metadata is not None
-    assert tasks[0].metadata["profile"] == "treatment"
-    assert any(
-        "instructions/skills/reasoning/SKILL.md" in (s.files or {}) for s in tasks[0].dataset
-    )
+    (task,) = tasks
+    assert task.name == "treatment"
+    assert task.metadata is not None
+    assert task.metadata["profile"] == "treatment"
+    contents = _mounted_skill_contents(task.dataset)
+    assert contents == {b"The edited instructions"}
+
+
+def _mounted_skill_contents(samples: Dataset) -> set[bytes]:
+    contents = set()
+    for sample in samples:
+        assert sample.files is not None
+        data_uri = sample.files["instructions/skills/reasoning/SKILL.md"]
+        _, encoded = data_uri.split(",", 1)
+        contents.add(base64.b64decode(encoded))
+    return contents
 
 
 def skillless_variant_does_not_load_instructions(tmp_path: Path) -> None:
@@ -40,6 +49,7 @@ def skillless_variant_does_not_load_instructions(tmp_path: Path) -> None:
         ),
     )
     assert len(tasks) == 1
+    assert len(tasks[0].dataset) > 0
     assert all(
         not name.startswith("instructions/") for s in tasks[0].dataset for name in (s.files or {})
     )
@@ -83,53 +93,3 @@ def variant_rejects_linked_sources(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="must not contain links"):
         runner.evaluation_tasks(evaluation.resolve_settings(), request=request)
-
-
-def reasoning_variants_disclose_only_the_selected_backend() -> None:
-    control = EvaluationSettings(
-        model="mockllm/model",
-        dataset="reasoning",
-        variant=VariantSettings(name="control", proof_backend="markdown"),
-    )
-    treatment = control.model_copy(
-        update={"variant": VariantSettings(name="treatment", proof_backend="bend")}
-    )
-    spec = evaluation.resolve_settings()
-    (markdown,) = runner.evaluation_tasks(spec, request=control)
-    (bend,) = runner.evaluation_tasks(spec, request=treatment)
-    control_metadata = cast(dict[str, object], markdown.metadata)
-    treatment_metadata = cast(dict[str, object], bend.metadata)
-    assert control_metadata["cases_sha256"] == treatment_metadata["cases_sha256"]
-    assert control_metadata["instructions_sha256"] != treatment_metadata["instructions_sha256"]
-    for a, b in zip(markdown.dataset, bend.dataset, strict=True):
-        _assert_paired_samples(a, treatment=b)
-
-
-def _assert_paired_samples(control: Sample, *, treatment: Sample) -> None:
-    flag = "instructions/skills/reasoning/references/proof-backend"
-    left, right = dict(control.files or {}), dict(treatment.files or {})
-    assert (left.pop(flag), right.pop(flag)) == (
-        inline_file(contents=b"markdown\n"),
-        inline_file(contents=b"bend\n"),
-    )
-    assert (control.id, _prompt_body(control, backend="markdown"), left) == (
-        treatment.id,
-        _prompt_body(treatment, backend="bend"),
-        right,
-    )
-
-
-def _prompt_body(sample: Sample, *, backend: str) -> str:
-    notice = f"Proof backend: {backend}\n\n"
-    prompt = str(sample.input)
-    assert prompt.startswith(notice)
-    return prompt.removeprefix(notice)
-
-
-def backend_requires_an_installed_reasoning_skill() -> None:
-    variant = VariantSettings(name="control", proof_backend="markdown", instructions=())
-    with pytest.raises(ValueError, match="reasoning skill"):
-        runner.evaluation_tasks(
-            evaluation.resolve_settings(),
-            request=EvaluationSettings(model="mockllm/model", variant=variant),
-        )
