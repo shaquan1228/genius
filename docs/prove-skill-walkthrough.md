@@ -1,5 +1,7 @@
 # What should the prove skill prove?
 
+> Superseded. #132 is now `prove-it`, which works on any deliverable. The note about postulate 001 still stands.
+
 Written 2026-12-30 about the Bend stack: #131 (Genius proofs in Bend), #132 (prove skill, draft), #133 (CI). Nothing here has been applied to those PRs.
 
 ## Short version
