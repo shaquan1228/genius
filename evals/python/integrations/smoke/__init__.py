@@ -63,6 +63,7 @@ class RepoCase(BaseModel):
     model_config = DATA
     id: str
     skill: str
+    accepted_skills: tuple[str, ...] = ()
     fixture: str
     scope: tuple[str, ...]
     prompt: str
@@ -75,6 +76,7 @@ class AnswerCase(BaseModel):
     model_config = DATA
     id: str
     skill: str
+    accepted_skills: tuple[str, ...] = ()
     prompt: str
     expected: dict[str, str | bool]
     reason: str
@@ -141,4 +143,7 @@ def task(case: RepoCase | AnswerCase) -> Task:
 
 def load_cases(path: Path) -> tuple[Declaration, ...]:
     cases = Cases.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
-    return tuple(Declaration(skill=case.skill, task=task(case)) for case in cases.case)
+    return tuple(
+        Declaration(skill=case.skill, task=task(case), accepted_skills=case.accepted_skills)
+        for case in cases.case
+    )

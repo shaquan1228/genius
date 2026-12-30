@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from kernel import Outcome, Verification
+from genius_bench import Outcome, Verification
 
 from evals.python import Declaration, datasets
 from evals.python.dataset import DatasetInfo

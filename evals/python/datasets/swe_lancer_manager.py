@@ -6,7 +6,7 @@ import re
 from hashlib import sha256 as digest
 from io import StringIO
 
-from kernel import Criterion, Instruction, Reference, Rubric, Task
+from genius_bench import Criterion, Instruction, Reference, Rubric, Task
 
 from evals.python import Declaration
 from evals.python.dataset import DatasetInfo

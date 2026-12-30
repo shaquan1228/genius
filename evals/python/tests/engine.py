@@ -54,7 +54,7 @@ def complete_suite_scores_every_case_twice(repeated_logs: list[EvalLog]) -> None
 def saved_log_retains_scores_and_model_usage(repeated_logs: list[EvalLog]) -> None:
     saved = read_eval_log(str(repeated_logs[0].location))
     assert _saved_summary(saved) == {
-        "scores": {"correctness", "scope"},
+        "scores": {"correctness", "scope", "route"},
         "status": "success",
         "samples": len(SMOKE) * 2,
         "models": {"mockllm/model"},

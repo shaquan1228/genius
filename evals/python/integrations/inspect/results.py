@@ -180,7 +180,23 @@ def trial(sample: EvalSample) -> Metrics:
         "cutoff": float(sample.limit is not None),
         "unrepresentable": float(bool(metadata.get("unrepresentable"))),
         **{name: float(passed) for name, passed in checks(metadata.get("assessment", {}))},
+        **reply_format(metadata),
+        **skill_choice(sample),
     }
+
+
+def reply_format(metadata: Mapping[str, Any]) -> Metrics:
+    """Whether an answer case replied with only JSON; code cases and older runs have none."""
+    answered = metadata.get("verification", {}).get("status") == "unchecked"
+    return (
+        {"only_json": float(metadata["only_json"])} if answered and "only_json" in metadata else {}
+    )
+
+
+def skill_choice(sample: EvalSample) -> Metrics:
+    """The graded skill choice."""
+    score = (sample.scores or {}).get("route")
+    return {} if score is None else {"route.skill": float(score.value == CORRECT)}
 
 
 def trials(log: EvalLog) -> Trials:
