@@ -22,8 +22,9 @@ from pydantic import JsonValue
 
 import evals.python.integrations.inspect.environments as environments_adapter
 import evals.python.integrations.inspect.workspace as workspace_adapter
-from evals.python import datasets, verification
-from evals.python.datasets import Dataset
+from evals.python import datasets, routing, verification
+from evals.python.datasets import Dataset, Declaration
+from evals.python.routing import Call
 
 WORKSPACE = "workspace/"
 # The kernel bounds value nesting, and its observation record takes the first level.
@@ -124,6 +125,15 @@ def with_failure(explanation: str, *, failure: str | None) -> str:
     return f"Agent process crashed: {failure}\n\n{explanation}"
 
 
+def declaration(state: TaskState, *, dataset: Dataset | None) -> Declaration:
+    selected = datasets.load_dataset(
+        selection=dataset
+        if dataset is not None
+        else cast(str, state.metadata.get("dataset", "smoke"))
+    )
+    return selected.records[str(state.metadata["case_id"])]
+
+
 async def score_sample(  # noqa: PLR0917 - Inspect calls scorers positionally
     state: TaskState, target: Target, *, dataset: Dataset | None = None
 ) -> Score:
@@ -131,12 +141,7 @@ async def score_sample(  # noqa: PLR0917 - Inspect calls scorers positionally
     completion = state.output.completion
     changed = tuple(sorted(map(workspace_path, await workspace_adapter.changed_files(state))))
     current = sandbox()
-    selected = datasets.load_dataset(
-        selection=dataset
-        if dataset is not None
-        else cast(str, state.metadata.get("dataset", "smoke"))
-    )
-    task = selected.records[str(state.metadata["case_id"])].task
+    task = declaration(state, dataset=dataset).task
     evidence = await verification.verify(
         task.checks(),
         agent=environments_adapter.environment(current),
@@ -182,3 +187,25 @@ def evaluation() -> Scorer:
 def bound_evaluation(*, dataset: Dataset) -> Scorer:
     # Copy only the public registration; private inputs stay in the bound callback.
     return wraps(evaluation())(partial(score_sample, dataset=dataset))
+
+
+async def score_route(  # noqa: PLR0917 - Inspect calls scorers positionally
+    state: TaskState, target: Target, *, dataset: Dataset | None = None
+) -> Score:
+    """Grade the agent's skill choice, separately from the kernel's grade."""
+    calls = cast(list[Call], trace(state))
+    route = routing.assess(calls, declaration=declaration(state, dataset=dataset))
+    return Score(
+        value=CORRECT if route.passed else INCORRECT,
+        answer=route.observed,
+        explanation=f"Loaded {route.observed}; accepts {', '.join(route.accepted)}",
+    )
+
+
+@scorer(metrics=[accuracy(), stderr()])
+def route() -> Scorer:
+    return score_route
+
+
+def bound_route(*, dataset: Dataset) -> Scorer:
+    return wraps(route())(partial(score_route, dataset=dataset))

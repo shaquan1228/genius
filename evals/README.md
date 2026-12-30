@@ -114,6 +114,26 @@ include sample lifecycle events and a final completeness report.
 An answer case is graded on the JSON object that ends the reply, so leaked reasoning does
 not hide the answer. The `only_json` metric reports whether the reply was only JSON.
 
+## Grade routing
+
+The `genius` profile names the skill to apply, so it measures how well the agent follows
+a skill, not whether the agent picks it. The `routing` profile has no preamble.
+It installs `skills/` and `docs/` where the agent discovers skills on its own:
+`workspace/.claude` for Claude Code and `$CODEX_HOME` for Codex.
+Each skill's relative links still resolve.
+
+Every profile has a second scorer, `route`, beside `evaluation`. It takes the first skill
+the agent loaded, from a `Skill` tool call or a read of a `skills/<name>/SKILL.md` path.
+The expected answer is the case's `skill`. To accept other choices, set `accepted_skills`;
+`none` accepts loading no skill. Comparison reports show the result as `route.skill`.
+
+```sh
+export EVAL_VARIANT='{"name":"routing","preamble":"","placement":"discoverable"}'
+evals/bin/huggingface-run
+```
+
+Locally, run the `routing` Inspect task in `python/integrations/inspect/tasks.py`.
+
 ## Use from Python
 
 Run Python with `uv run --project evals python` from the repository root.
