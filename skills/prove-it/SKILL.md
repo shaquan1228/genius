@@ -40,7 +40,7 @@ Take the request, or the current work if none is given. Predict the deliverable 
 
 1. **Observe.** Read the request and the session. Find what is really being asked and what would settle it.
 2. **Predict.** Name the deliverable. Write each promise, its check, and its counterexample, then record them with `prove.sh predict`. Show the user the promises, then continue.
-3. **Test the promises.** Give a tester the request and the folder, nothing else. It tries to make something that does not answer the request but gets a yes from every `promises/NAME/asked/check`. If it succeeds, start a new folder whose promises reject that fake, with the fake as a near miss. Test again until the tester fails.
+3. **Test the promises.** Give a tester the request and the folder, nothing else. It tries to make something that does not answer the request but gets a yes from every `promises/NAME/asked/check`. If it succeeds, start a new folder whose promises reject that fake, with the fake as a near miss. Stop when the tester fails, or after three rounds. A fake that still passes then is a known gap.
 4. **Produce.** Make the deliverable.
 5. **Settle.** Open the deliverable and look at it as the user will. Then run `prove.sh settle`. On a refusal, find out whether the deliverable or the promise was wrong. Fix the deliverable and settle again.
-6. **Hand over.** Give the deliverable, what the tester tried, each promise with what its check does and what it answered, every refusal, any promise you changed, and what remains a hypothesis.
+6. **Hand over.** Give the deliverable, what the tester tried, any known gap, each promise with what its check does and what it answered, every refusal, any promise you changed, and what remains a hypothesis.
