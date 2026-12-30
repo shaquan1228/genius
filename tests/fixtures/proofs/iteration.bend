@@ -5,6 +5,7 @@ import ./iteration/evidence.bend as Evidence
 import ./GNS005.bend as GNS005
 import ./logic.bend as Logic
 import ./reasoning/iteration.bend as Derivation
+import ./reasoning/premises.bend as Premises
 
 def attempt() -> T.Attempt:
   T.AttemptKey{7n, 1n}
@@ -33,21 +34,35 @@ def naming_the_decision_is_insufficient()
   -> {prepared(T.Start{}) == False{} : Bool}:
   {==}
 
+# One meaning for the terms: an iteration tinkers, and loads and justifies nothing.
+def OnlyTinkers(term: Premises.Term) -> Type:
+  match term:
+    case Premises.Iteration{}: T.Iteration
+    case Premises.Tinkering{}: Unit
+    case _: Empty
+
 def a_named_iteration_can_satisfy_the_premises_while_tinkering() -> Logic.Iff(Empty, Empty):
-  iteration: T.Iteration = T.Prepare{attempt(), 17n}
-  Derivation.fork_loaded_iteration(T.Iteration, Unit, Empty, Unit, Empty,
+  Derivation.fork_loaded_iteration(Unit, OnlyTinkers, Premises.ForkPremises{
     _ => Unit{},
     _ => Inr{(Unit{}, impossible => impossible)},
     _ => loading => loading,
-    _ => _ => justified => justified,
-    iteration)
+    _ => _ => justified => justified},
+    T.Prepare{attempt(), 17n})
+
+# Another: the fork it loads is a decision, and that justifies it.
+def LoadsADecision(term: Premises.Term) -> Type:
+  match term:
+    case Premises.Iteration{}: T.Iteration
+    case Premises.LoadsFork{}: Nat
+    case Premises.Justified{}: Unit
+    case _: Empty
 
 def loading_model(+decision: Nat) -> Logic.Iff(Unit, Nat):
-  Derivation.fork_loaded_iteration(T.Iteration, Unit, Nat, Empty, Unit,
+  Derivation.fork_loaded_iteration(Unit, LoadsADecision, Premises.ForkPremises{
     _ => Unit{},
     _ => Inl{(decision, impossible => impossible)},
     _ => _ => Unit{},
-    _ => no_loading => _ => no_loading(decision),
+    _ => no_loading => _ => no_loading(decision)},
     T.Prepare{attempt(), decision})
 
 def justification_recovers_the_fork_witness(+decision: Nat)

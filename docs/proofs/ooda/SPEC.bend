@@ -7,5 +7,6 @@ def RecordedObservation(phase: T.Phase) -> Type:
     case T.Observed{_, T.Returned{_}}: Unit
     case _: Empty
 
-def ObservedFirst(attempt: T.Attempt, history: T.History<T.TraceEvent>) -> Type:
-  Trace.AtFirst(~RecordedObservation, attempt, T.oldest_first(T.TraceEvent, history))
+def ObservedFirst(step: T.Step, history: T.History<T.TraceEvent>) -> Type:
+  match step:
+    case T.AboutToAct{attempt, _, _}: Trace.AtFirst(~RecordedObservation, attempt, T.oldest_first(T.TraceEvent, history))

@@ -14,7 +14,6 @@ def no_finding_rules_out_knowledge(
   -source: T.Source,
   -Known: T.Hypothesis<source> -> Type,
   knowledge_requires_observation: @h: T.Hypothesis<source> -> Known(h) -> Finding<source>,
-  hypothesis: T.Hypothesis<source>,
-  no_finding: Finding<source> -> Empty
-) -> Known(hypothesis) -> Empty:
-  known => no_finding(knowledge_requires_observation(hypothesis, known))
+  hypothesis: T.Hypothesis<source>
+) -> (Finding<source> -> Empty) -> Known(hypothesis) -> Empty:
+  no_finding => known => no_finding(knowledge_requires_observation(hypothesis, known))

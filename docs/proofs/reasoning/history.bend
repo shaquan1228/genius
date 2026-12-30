@@ -51,7 +51,7 @@ def collect_answer(+source: T.Source, readings: List<&2, T.Fact>) -> T.Observati
 # Recorded source responses are direct evidence of equal priority. A
 # disagreement among answers to the same request leaves it undecided.
 def recorded_answer(+source: T.Source, facts: List<&2, T.Fact>) -> T.Observation<source>:
-  collect_answer(source, Lists.filter_by(~T.Source, ~T.Fact, ~answers, source, facts))
+  collect_answer(source, Lists.filter_by(~T.Source, ~T.Fact, ~answers, Lists.Find{source, facts}))
 
 def first_response(-source: T.Source, current: T.Observation<source>,
   earlier: Unit -> T.Observation<source>) -> T.Observation<source>:

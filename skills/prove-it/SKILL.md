@@ -26,6 +26,7 @@ Take the request, or the current work if none is given. Predict the deliverable 
 - When only judgment can settle a sentence, the check asks someone who did not produce the deliverable, and you say who. A fresh agent that sees only the deliverable counts. If nobody can answer, leave it as a hypothesis and do not promise it.
 - A "no" about a deliverable is permanent. Change the deliverable, or report the refusal.
 - Never edit the folder that `prove.sh` writes. To change a promise, start a new folder and report what changed and why.
+- The tester is a fresh agent that did not write the promises. If you cannot start one, say that nobody tested them.
 - Without `PROVED` from `prove.sh`, the work is not proven. Say so.
 
 ## Evaluate
@@ -39,6 +40,7 @@ Take the request, or the current work if none is given. Predict the deliverable 
 
 1. **Observe.** Read the request and the session. Find what is really being asked and what would settle it.
 2. **Predict.** Name the deliverable. Write each promise, its check, and its counterexample, then record them with `prove.sh predict`. Show the user the promises, then continue.
-3. **Produce.** Make the deliverable.
-4. **Settle.** Open the deliverable and look at it as the user will. Then run `prove.sh settle`. On a refusal, find out whether the deliverable or the promise was wrong. Fix the deliverable and settle again.
-5. **Hand over.** Give the deliverable, each promise with what its check does and what it answered, every refusal, any promise you changed, and what remains a hypothesis.
+3. **Test the promises.** Give a tester the request and the folder, nothing else. It tries to make something that does not answer the request but gets a yes from every `promises/NAME/asked/check`. If it succeeds, start a new folder whose promises reject that fake, with the fake as a near miss. Test again until the tester fails.
+4. **Produce.** Make the deliverable.
+5. **Settle.** Open the deliverable and look at it as the user will. Then run `prove.sh settle`. On a refusal, find out whether the deliverable or the promise was wrong. Fix the deliverable and settle again.
+6. **Hand over.** Give the deliverable, what the tester tried, each promise with what its check does and what it answered, every refusal, any promise you changed, and what remains a hypothesis.

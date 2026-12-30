@@ -21,31 +21,32 @@ def Evidence(+source: T.Source, +hypothesis: T.Hypothesis<source>, facts: List<&
     case head <> tail:
       AtFact(source, hypothesis, head, Evidence(source, hypothesis, tail))
 
-def step_agrees(+source: T.Source, +hypothesis: T.Hypothesis<source>, +current: T.Observation<source>,
-  -earlier: T.Observation<source>, -Earlier: Data,
-  recurse: Unit -> Logic.Agreement(Obs.supported(Obs.check(source, hypothesis, earlier)), Earlier))
+# The answer found in `facts` supports the prediction exactly when there is evidence for it.
+def Agrees(+source: T.Source, +hypothesis: T.Hypothesis<source>, +facts: List<&2, T.Fact>) -> Type:
+  Logic.Agreement(Obs.supported(Obs.check(source, hypothesis, History.answer_to(source, facts))),
+    Evidence(source, hypothesis, facts))
+
+def response_agrees(+source: T.Source, +hypothesis: T.Hypothesis<source>, +response: T.Observation<source>,
+  +earlier: List<&2, T.Fact>) -> Agrees(source, hypothesis, earlier)
   -> Logic.Agreement(Obs.supported(Obs.check(source, hypothesis,
-    History.first_response(source, current, _ => earlier))), AtReading(source, hypothesis, current, Earlier)):
-  match current:
-    case T.NoResponse{}: recurse(Unit{})
+      History.first_response(source, response, _ => History.answer_to(source, earlier)))),
+    AtReading(source, hypothesis, response, Evidence(source, hypothesis, earlier))):
+  match response:
+    case T.NoResponse{}: agreement => agreement
     case T.Returned{+actual}:
-      (Obs.checked_evidence(source, hypothesis, T.Returned{actual}),
+      _ => (Obs.checked_evidence(source, hypothesis, T.Returned{actual}),
         Obs.evidence_supported(source, hypothesis, T.Returned{actual}))
 
-def fact_agrees(+source: T.Source, +hypothesis: T.Hypothesis<source>, +fact: T.Fact,
-  -earlier: T.Observation<source>, -Earlier: Data,
-  recurse: Unit -> Logic.Agreement(Obs.supported(Obs.check(source, hypothesis, earlier)), Earlier))
-  -> Logic.Agreement(Obs.supported(Obs.check(source, hypothesis,
-    History.first_response(source, History.from_fact(source, fact), _ => earlier))),
-    AtFact(source, hypothesis, fact, Earlier)):
+def fact_agrees(+source: T.Source, +hypothesis: T.Hypothesis<source>, +fact: T.Fact, +earlier: List<&2, T.Fact>)
+  -> Agrees(source, hypothesis, earlier) -> Agrees(source, hypothesis, fact <> earlier):
   match fact:
-    case T.Reading{recorded, actual}:
-      step_agrees(source, hypothesis, History.reading(source, recorded, actual), earlier, Earlier, recurse)
-    case T.Dependency{_, _}: recurse(Unit{})
-    case T.ExternalLoop{_, _}: recurse(Unit{})
-    case T.Observable{_, _}: recurse(Unit{})
-    case T.DefaultEstablished{_}: recurse(Unit{})
-    case T.CascadeOccurred{_, _}: recurse(Unit{})
+    case T.Reading{+recorded, +actual}:
+      response_agrees(source, hypothesis, History.reading(source, recorded, actual), earlier)
+    case T.Dependency{_, _}: agreement => agreement
+    case T.ExternalLoop{_, _}: agreement => agreement
+    case T.Observable{_, _}: agreement => agreement
+    case T.DefaultEstablished{_}: agreement => agreement
+    case T.CascadeOccurred{_, _}: agreement => agreement
 
 def empty_agrees(+source: T.Source, hypothesis: T.Hypothesis<source>)
   -> Logic.Agreement(Obs.supported(Obs.check(source, hypothesis, T.NoResponse{})), Empty):
@@ -53,10 +54,7 @@ def empty_agrees(+source: T.Source, hypothesis: T.Hypothesis<source>)
     case T.Predict{_}: Logic.false_agrees_with_empty()
 
 def lookup_agrees(+source: T.Source, +hypothesis: T.Hypothesis<source>, +facts: List<&2, T.Fact>)
-  -> Logic.Agreement(Obs.supported(Obs.check(source, hypothesis, History.answer_to(source, facts))),
-    Evidence(source, hypothesis, facts)):
+  -> Agrees(source, hypothesis, facts):
   match facts:
     case Nil{}: empty_agrees(source, hypothesis)
-    case head <> tail:
-      fact_agrees(source, hypothesis, head, History.answer_to(source, tail),
-        Evidence(source, hypothesis, tail), _ => lookup_agrees(source, hypothesis, tail))
+    case +head <> +tail: fact_agrees(source, hypothesis, head, tail)(lookup_agrees(source, hypothesis, tail))

@@ -42,7 +42,10 @@ def missing_attempt_has_no_phase()
 def any_phase_agrees(+phase: T.Phase) -> Logic.Agreement(True{}, Unit):
   (_ => Unit{}, _ => {==})
 
+def any_phase_rule() -> Trace.Rule:
+  Trace.Decides{_ => True{}, _ => Unit, any_phase_agrees}
+
 def any_event_agrees(+attempt: T.Attempt, +events: List<&2, T.TraceEvent>)
   -> Logic.Agreement(Trace.check_phase(_ => True{}, Trace.first_phase(attempt, events)),
     Trace.AtFirst(~(_ => Unit), attempt, events)):
-  Trace.first_agrees(~(_ => True{}), ~(_ => Unit), ~any_phase_agrees, attempt, events)
+  Trace.first_agrees(~any_phase_rule, attempt, events)

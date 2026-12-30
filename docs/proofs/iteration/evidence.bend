@@ -23,6 +23,9 @@ def dependency(+reading: Reading, +event: T.AttemptEvent<T.Fact>, +older: T.Iter
   -> History.Decision<Dependency(reading, event, older)>:
   History.truth(answers_dependency(reading, event))
 
+def dependency_rule() -> History.Rule<Reading>:
+  History.Decides{Dependency, dependency}
+
 def reading_for(iteration: T.Iteration, event: T.AttemptEvent<T.Fact>) -> Maybe<&2, Reading>:
   match iteration event:
     case T.Prepare{+attempt, decision} T.Entry{key, T.Reading{+source, actual}}:
@@ -39,7 +42,7 @@ def prior_dependency(+reading: Maybe<&2, Reading>, +earlier: T.IterationHistory)
   -> History.Decision<PriorDependency(reading, earlier)>:
   match reading:
     case None{}: History.Missing{impossible => impossible}
-    case Some{result}: History.find(~Reading, ~Dependency, ~dependency, result, earlier)
+    case Some{result}: History.find(~Reading, ~dependency_rule, result, earlier)
 
 def AtReading(iteration: T.Iteration, event: T.AttemptEvent<T.Fact>, earlier: T.IterationHistory) -> Type:
   PriorDependency(reading_for(iteration, event), earlier)
@@ -47,6 +50,9 @@ def AtReading(iteration: T.Iteration, event: T.AttemptEvent<T.Fact>, earlier: T.
 def at_reading(+iteration: T.Iteration, +event: T.AttemptEvent<T.Fact>, +earlier: T.IterationHistory)
   -> History.Decision<AtReading(iteration, event, earlier)>:
   prior_dependency(reading_for(iteration, event), earlier)
+
+def reading_rule() -> History.Rule<T.Iteration>:
+  History.Decides{AtReading, at_reading}
 
 def Prepared(+iteration: T.Iteration, history: T.IterationHistory) -> Type:
   History.Somewhere(~T.Iteration, ~AtReading, iteration, history)

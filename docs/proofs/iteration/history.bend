@@ -12,16 +12,11 @@ def Somewhere(~Q: Data, ~Claim: Q -> T.AttemptEvent<T.Fact> -> T.IterationHistor
     case T.Start{}: Empty
     case T.Record{event, earlier}: Or(Claim(query, event, earlier), Somewhere(~Q, ~Claim, query, earlier))
 
-def refute_either(-A: Type, -B: Type, no_a: A -> Empty, no_b: B -> Empty, either: Or(A, B)) -> Empty:
-  match either:
-    case Inl{a}: no_a(a)
-    case Inr{b}: no_b(b)
-
 def search_earlier(-Here: Type, -Earlier: Type, no_here: Here -> Empty, result: Decision<Earlier>)
   -> Decision<Or(Here, Earlier)>:
   match result:
     case Found{evidence}: Found{Inr{evidence}}
-    case Missing{no_earlier}: Missing{refute_either(Here, Earlier, no_here, no_earlier)}
+    case Missing{no_earlier}: Missing{Logic.neither(Here, Earlier, no_here, no_earlier)}
 
 def first_match(-Here: Type, -Earlier: Type, here: Decision<Here>, earlier: Unit -> Decision<Earlier>)
   -> Decision<Or(Here, Earlier)>:
@@ -29,14 +24,30 @@ def first_match(-Here: Type, -Earlier: Type, here: Decision<Here>, earlier: Unit
     case Found{evidence}: Found{Inl{evidence}}
     case Missing{no_here}: search_earlier(Here, Earlier, no_here, earlier(Unit{}))
 
-def find(~Q: Data, ~Claim: Q -> T.AttemptEvent<T.Fact> -> T.IterationHistory -> Type,
-  ~test: @+query: Q -> @+event: T.AttemptEvent<T.Fact> -> @+earlier: T.IterationHistory -> Decision<Claim(query, event, earlier)>,
-  +query: Q, +history: T.IterationHistory) -> Decision<Somewhere(~Q, ~Claim, query, history)>:
+# A claim about an event and what came before it, and a way to decide it.
+type Rule<-Q: Data> is Type:
+  Decides{
+    Claim: Q -> T.AttemptEvent<T.Fact> -> T.IterationHistory -> Type,
+    decide: @+query: Q -> @+event: T.AttemptEvent<T.Fact> -> @+earlier: T.IterationHistory
+      -> Decision<Claim(query, event, earlier)>
+  }
+
+def Claim(-Q: Data, rule: Rule<Q>) -> Q -> T.AttemptEvent<T.Fact> -> T.IterationHistory -> Type:
+  match rule:
+    case Decides{Claim, _}: Claim
+
+def decide(-Q: Data, rule: Rule<Q>) -> @+query: Q -> @+event: T.AttemptEvent<T.Fact> -> @+earlier: T.IterationHistory
+  -> Decision<Claim(Q, rule)(query, event, earlier)>:
+  match rule:
+    case Decides{_, decide}: decide
+
+def find(~Q: Data, ~rule: Rule<Q>, +query: Q, +history: T.IterationHistory)
+  -> Decision<Somewhere(~Q, ~(Claim(Q, rule)), query, history)>:
   match history:
     case T.Start{}: Missing{impossible => impossible}
-    case T.Record{event, earlier}:
-      first_match(Claim(query, event, earlier), Somewhere(~Q, ~Claim, query, earlier), test(query, event, earlier),
-        _ => find(~Q, ~Claim, ~test, query, earlier))
+    case T.Record{+event, +earlier}:
+      first_match(Claim(Q, rule)(query, event, earlier), Somewhere(~Q, ~(Claim(Q, rule)), query, earlier),
+        decide(Q, rule)(query, event, earlier), _ => find(~Q, ~rule, query, earlier))
 
 def truth(+value: Bool) -> Decision<{value == True{} : Bool}>:
   match value:
