@@ -9,7 +9,7 @@ from importlib import import_module
 from importlib.metadata import distribution
 from pathlib import Path
 
-import kernel as native
+import genius_bench as native
 import pytest
 
 from evals.python import datasets, evaluation
@@ -128,7 +128,7 @@ def dataset_loader_has_no_provider_dispatch() -> None:
 
 
 def kernel_is_the_installed_package() -> None:
-    installed = distribution("genius-bench-kernel").locate_file("kernel/__init__.py")
+    installed = distribution("genius-bench-kernel").locate_file("genius_bench/__init__.py")
     assert Path(native.__file__).resolve() == Path(str(installed)).resolve()
 
 
@@ -147,7 +147,9 @@ def inspect_integration_does_not_select_hugging_face() -> None:
     assert not any(name.startswith("evals.python.integrations.hugging_face") for name in imports)
 
 
-@pytest.mark.parametrize("prefix", ["evals.python.datasets._", "evals.python.tests", "kernel._"])
+@pytest.mark.parametrize(
+    "prefix", ["evals.python.datasets._", "evals.python.tests", "genius_bench._"]
+)
 def runtime_consumers_use_public_namespaces(prefix: str) -> None:
     names = {name for path in _runtime_files() for name in _imported(path)}
     assert not any(name.startswith(prefix) for name in names)
@@ -396,7 +398,7 @@ libc = ctypes.CDLL(None)
 libc.getenv.restype = ctypes.c_char_p
 names = (b"PATH", b"PYTHONHOME", b"PYTHONPATH")
 before = tuple(libc.getenv(name) for name in names)
-from kernel import Predicate
+from genius_bench import Predicate
 assert Predicate.Present(path=["a"]).holds(observation={"a": 1})
 assert tuple(libc.getenv(name) for name in names) == before
 assert list(pathlib.Path.cwd().iterdir()) == []

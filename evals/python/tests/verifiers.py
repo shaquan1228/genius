@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 
 import pytest
+from genius_bench import Task, Verifier
 from inspect_ai.util._sandbox.local import LocalSandboxEnvironment
-from kernel import Task, Verifier
 
 from evals.python import datasets, verification
 from evals.python.integrations.inspect.environments import environment, runtime

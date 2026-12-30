@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Literal, cast
 
-from kernel import Verification
+from genius_bench import Verification
 from pydantic import BaseModel, JsonValue, ValidationError
 
 from evals.python import FROZEN

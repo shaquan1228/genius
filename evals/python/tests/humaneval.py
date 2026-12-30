@@ -7,7 +7,7 @@ from typing import cast
 from unittest.mock import patch
 
 import pytest
-from kernel import Verifier
+from genius_bench import Verifier
 from pydantic import ValidationError
 
 from evals.python import datasets, evaluation

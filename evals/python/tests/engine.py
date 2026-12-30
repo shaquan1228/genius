@@ -7,10 +7,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from genius_bench import Verification
 from inspect_ai import eval as inspect_eval
 from inspect_ai.log import EvalLog, read_eval_log, read_eval_log_sample
 from inspect_ai.scorer import CORRECT, INCORRECT
-from kernel import Verification
 
 from evals.python.integrations.inspect.agents import AGENT_REGISTRY
 from evals.python.integrations.inspect.tasks import baseline, genius
@@ -210,15 +210,15 @@ def extended_native_contract_drives_fresh_inspect_registration() -> None:
             "-c",
             """
 from unittest.mock import patch
-import kernel
-from kernel import Assessment, Predicate, Value
-with patch.object(kernel, "REQUIRED_SCORES", ("correctness", "scope", "extension")):
+import genius_bench
+from genius_bench import Assessment, Predicate, Value
+with patch.object(genius_bench, "REQUIRED_SCORES", ("correctness", "scope", "extension")):
     from evals.python.integrations.inspect import completeness, scoring
     from inspect_ai.scorer._scorer import scorer_metrics
     from inspect_ai.scorer import CORRECT, INCORRECT
     metrics = scorer_metrics(scoring.evaluation())
     assert isinstance(metrics, dict)
-    assert tuple(metrics) == kernel.REQUIRED_SCORES
+    assert tuple(metrics) == genius_bench.REQUIRED_SCORES
     assert all(len(items) == 2 for items in metrics.values())
     assert not completeness.complete_value({"correctness": CORRECT, "scope": INCORRECT})
     encoded = {"correctness": CORRECT, "scope": INCORRECT, "extension": CORRECT}

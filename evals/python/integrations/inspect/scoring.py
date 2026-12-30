@@ -4,11 +4,7 @@ from contextlib import suppress
 from functools import partial, wraps
 from typing import cast
 
-from inspect_ai.model import ChatMessageAssistant
-from inspect_ai.scorer import CORRECT, INCORRECT, Score, Scorer, Target, accuracy, scorer, stderr
-from inspect_ai.solver import TaskState
-from inspect_ai.util import sandbox
-from kernel import (
+from genius_bench import (
     NESTING_LIMIT,
     REQUIRED_SCORES,
     Assessment,
@@ -17,6 +13,10 @@ from kernel import (
     Value,
     Verification,
 )
+from inspect_ai.model import ChatMessageAssistant
+from inspect_ai.scorer import CORRECT, INCORRECT, Score, Scorer, Target, accuracy, scorer, stderr
+from inspect_ai.solver import TaskState
+from inspect_ai.util import sandbox
 from pydantic import JsonValue
 
 import evals.python.integrations.inspect.environments as environments_adapter

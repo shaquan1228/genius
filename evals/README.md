@@ -25,7 +25,7 @@ The `benchmark` PR label launches independent HF jobs and reports accuracy and m
 | `python/tests/` | Python tests and their `conftest.py` collection hook |
 
 The Genius Bench kernel owns task validation and grading. The Python package is
-installed as `genius-bench-kernel` and imported as `kernel`.
+installed as `genius-bench-kernel` and imported as `genius_bench`.
 [Genius Bench](https://github.com/shaquan1228/genius-bench)
 
 ## Check the harness offline
@@ -134,7 +134,7 @@ For example, this answer case earns correctness for an integer answer of 42
 and fails scope if the candidate edits a file.
 
 ```python
-from kernel import Criterion, Instruction, Outcome, Reference, Rubric, Task, Verification
+from genius_bench import Criterion, Instruction, Outcome, Reference, Rubric, Task, Verification
 
 task = Task(
     id="multiply",

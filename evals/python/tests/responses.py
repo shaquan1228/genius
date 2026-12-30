@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
-from kernel import Outcome, Verification
+from genius_bench import Outcome, Verification
 from pydantic import JsonValue
 
 from evals.python.integrations.inspect.scoring import (

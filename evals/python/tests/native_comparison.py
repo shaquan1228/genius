@@ -3,7 +3,7 @@
 from typing import cast
 
 import pytest
-from kernel import (
+from genius_bench import (
     Assessment,
     Criterion,
     GradingError,
@@ -155,10 +155,10 @@ def text_assessment_preserves_wrong_value_type() -> None:
 
 def code_assessment_serializes_the_verified_outcome() -> None:
     outcome = _outcome(verification=Verification.Passed())
+    criterion = datasets.load_dataset(selection="smoke").records["clear-task"].task.criterion
+    assert isinstance(criterion, Criterion.Code)
     result = Assessment.Check(
-        predicate=datasets.load_dataset(selection="smoke")
-        .records["clear-task"]
-        .task.criterion.condition(),
+        predicate=criterion.condition(),
         observation=outcome.observation(),
     )
     assert scoring.assessment_details(result) == {

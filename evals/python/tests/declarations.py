@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable, Sequence
 
 import pytest
-from kernel import (
+from genius_bench import (
     Criterion,
     Instruction,
     Reference,
@@ -15,7 +15,7 @@ from kernel import (
     Value,
     Verifier,
 )
-from kernel import (
+from genius_bench import (
     ValidationError as DomainValidationError,
 )
 from pydantic import ValidationError

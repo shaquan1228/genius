@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from kernel import ValidationError, Verification
+from genius_bench import ValidationError, Verification
 
 from evals.python.integrations import smoke
 from evals.python.integrations.smoke import repo_support, verifier

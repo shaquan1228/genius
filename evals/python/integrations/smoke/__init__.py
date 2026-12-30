@@ -3,7 +3,16 @@
 import tomllib
 from pathlib import Path
 
-from kernel import Criterion, Instruction, Reference, Rubric, SourceFile, Task, TextRule, Verifier
+from genius_bench import (
+    Criterion,
+    Instruction,
+    Reference,
+    Rubric,
+    SourceFile,
+    Task,
+    TextRule,
+    Verifier,
+)
 from pydantic import BaseModel, ConfigDict
 
 from evals.python import Declaration

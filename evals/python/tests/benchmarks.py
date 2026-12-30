@@ -7,7 +7,7 @@ import sys
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from kernel import Verification
+from genius_bench import Verification
 
 from evals.python import EVALS_ROOT, datasets, verification
 from evals.python.integrations.evalplus import benchmarks
