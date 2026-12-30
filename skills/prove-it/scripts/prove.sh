@@ -17,13 +17,24 @@ fail() { echo "prove: $*" >&2; exit 2; }
 
 # One short id for the contents of a file or folder.
 digest() {
+  local file hash
   if [[ -d $1 ]]; then
-    (cd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r file; do
-      printf '%s %s\n' "$(git hash-object --no-filters "$file")" "$file"
+    (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' file; do
+      [[ $file != *$'\n'* ]] || fail "cannot hash a filename containing a newline"
+      hash=$(git hash-object --no-filters "$file") || exit 1
+      printf '%s %s\n' "$hash" "$file"
     done) | git hash-object --stdin
   else
-    git hash-object --no-filters "$1"
+    git hash-object --no-filters -- "$1"
   fi
+}
+
+append_record() {
+  local log=$1 promise=$2 artifact=$3 result=${4:-} asked contents
+  asked=$(digest "$promise/asked") || fail "cannot hash $promise/asked"
+  contents=$(digest "$artifact") || fail "cannot hash $artifact"
+  printf '%s %s %s%s\n' "${promise##*/}" "$asked" "$contents" "${result:+ $result}" >> "$log" ||
+    fail "cannot append to $log"
 }
 
 answer() {
@@ -38,14 +49,18 @@ observe() {
   local folder=$1 name=$2 artifact=$3 result
   result=$(answer "$folder/promises/$name/asked/check" "$artifact")
   [[ $result == None ]] ||
-    echo "$name $(digest "$folder/promises/$name/asked") $(digest "$artifact") $result" >> "$folder/answers"
+    append_record "$folder/answers" "$folder/promises/$name" "$artifact" "$result"
   echo "$result"
+}
+
+require_name() {
+  [[ $1 =~ ^[a-z0-9-]+$ ]] || fail "NAME may use only a-z, 0-9 and -"
 }
 
 predict() {
   [[ $# -eq 5 ]] || fail "predict needs FOLDER NAME SENTENCE CHECK COUNTEREXAMPLE"
   local folder=$1 name=$2 sentence=$3 check=$4 counterexample=$5
-  [[ $name =~ ^[a-z0-9-]+$ ]] || fail "NAME may use only a-z, 0-9 and -"
+  require_name "$name"
   [[ -x $check && -f $check ]] || fail "CHECK must be an executable file: $check"
   [[ -e $counterexample ]] || fail "COUNTEREXAMPLE does not exist: $counterexample"
   local promise=$folder/promises/$name
@@ -56,7 +71,7 @@ predict() {
   printf '%s\n' "$sentence" > "$promise/asked/sentence"
   cp "$check" "$promise/asked/check"
   cp -R "$counterexample" "$promise/counterexample"
-  echo "$name $(digest "$promise/asked") $(digest "$promise/counterexample")" >> "$folder/promised"
+  append_record "$folder/promised" "$promise" "$promise/counterexample"
   echo "promised: $sentence"
 }
 
@@ -66,7 +81,12 @@ cover() {
   local folder=$1 part=$2 status=$3 detail=$4
   [[ -n $part && -n $detail && $part$detail != *$'\n'* ]] || fail "PART and NAME-OR-REASON must each be one line"
   case $status in
-    promised) [[ -e $folder/promises/$detail ]] || fail "no promise is named $detail" ;;
+    promised)
+      require_name "$detail"
+      if [[ ! -d $folder/promises/$detail ]] || ! grep -q "^$detail " "$folder/promised"; then
+        fail "no promise is named $detail"
+      fi
+      ;;
     impossible | left-out) ;;
     *) fail "STATUS must be promised, impossible or left-out" ;;
   esac
@@ -77,12 +97,20 @@ cover() {
 # Run every promise's check on a tester's fake. One "no" is enough to stop it.
 try() {
   [[ $# -eq 2 ]] || fail "try needs FOLDER FAKE"
-  local folder=$1 fake=$2 name rest stopped=""
+  local folder=$1 fake=$2 name rest stopped="" unanswered=""
   [[ -e $fake ]] || fail "FAKE does not exist: $fake"
   [[ -s $folder/promised ]] || fail "nothing was promised in $folder"
   while read -r name rest <&3; do
-    [[ $(answer "$folder/promises/$name/asked/check" "$fake") == True ]] || stopped+=" $name"
+    case $(answer "$folder/promises/$name/asked/check" "$fake") in
+      True) ;;
+      False) stopped+=" $name" ;;
+      None) unanswered+=" $name" ;;
+    esac
   done 3< "$folder/promised"
+  if [[ -n $unanswered ]]; then
+    echo "prove: no answer for $fake from:$unanswered" >&2
+    [[ -n $stopped ]] || return 2
+  fi
   local outcome="GOT THROUGH"
   [[ -z $stopped ]] || outcome="stopped by$stopped"
   echo "  $fake: $outcome" | tee -a "$folder/fakes"
@@ -95,7 +123,7 @@ settle() {
   [[ -e $deliverable ]] || fail "DELIVERABLE does not exist: $deliverable"
   command -v bend > /dev/null || fail "bend is not installed, so nothing was proved"
   local delivered promises="" answers="" broken="" name asked near_miss artifact result expected
-  delivered=$(digest "$deliverable")
+  delivered=$(digest "$deliverable") || fail "cannot hash $deliverable"
   [[ -s $folder/promised ]] || fail "nothing was promised in $folder"
   [[ -s $folder/request ]] || fail "say what became of each part of the request with cover first"
   while read -r name asked near_miss <&3; do
@@ -103,7 +131,7 @@ settle() {
     echo "$name: $(cat "$folder/promises/$name/asked/sentence")"
     expected=True
     for artifact in "$deliverable" "$folder/promises/$name/counterexample"; do
-      result=$(observe "$folder" "$name" "$artifact")
+      result=$(observe "$folder" "$name" "$artifact") || return $?
       echo "  $result for $artifact"
       [[ $result == "$expected" ]] || broken+=" $name"
       expected=False
