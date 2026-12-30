@@ -55,11 +55,15 @@ def failed_atomic_publish_cleans_temporary_file(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-def cache_root(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("XDG_CACHE_HOME", "/tmp/benchmark-cache")
-    assert _cache_path("abc") == Path("/tmp/benchmark-cache/genius-evals/abc.jsonl")
-    monkeypatch.delenv("XDG_CACHE_HOME")
-    assert _cache_path("abc") == Path.home() / ".cache/genius-evals/abc.jsonl"
+def cache_path_uses_configured_xdg_root(monkeypatch: pytest.MonkeyPatch, *, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    assert _cache_path("abc") == tmp_path / "genius-evals/abc.jsonl"
+
+
+def cache_path_defaults_to_home_cache(monkeypatch: pytest.MonkeyPatch, *, tmp_path: Path) -> None:
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert _cache_path("abc") == tmp_path / ".cache/genius-evals/abc.jsonl"
 
 
 def clear_compiled_cache_preserves_live_snapshots() -> None:

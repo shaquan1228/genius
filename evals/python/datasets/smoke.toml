@@ -1,5 +1,7 @@
 [[case]]
 skill = "reasoning"
+# A one-file fix with its check named needs no skill.
+accepted_skills = ["reasoning", "none"]
 id = "clear-task"
 fixture = "receipt"
 scope = ["receipt.py"]

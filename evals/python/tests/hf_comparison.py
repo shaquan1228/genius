@@ -4,11 +4,12 @@ import json
 import runpy
 import subprocess
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from huggingface_hub import HfApi
@@ -82,30 +83,41 @@ def api(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return client
 
 
+def _submitted_jobs(api: MagicMock) -> list[dict[str, object]]:
+    jobs = []
+    for submission in api.run_job.call_args_list:
+        source, results = submission.kwargs["volumes"][:2]
+        variant = json.loads(submission.kwargs["env"]["EVAL_VARIANT"])
+        jobs.append(
+            {
+                "command": submission.kwargs["command"],
+                "revision": source.revision,
+                "results_path": results.path,
+                "instructions": variant["source_dir"],
+            }
+        )
+    return jobs
+
+
 def runs_independent_jobs_with_pinned_inputs(api: MagicMock, *, tmp_path: Path) -> None:
     compare.execute(_request(), output=tmp_path, namespace="owner")
-    calls = [call[0] for call in api.mock_calls]
-    assert calls.index("wait_for_job") > max(i for i, name in enumerate(calls) if name == "run_job")
-    _assert_volumes(api)
+    lifecycle = [call[0] for call in api.mock_calls if call[0] in {"run_job", "wait_for_job"}]
+    assert lifecycle == ["run_job", "run_job", "wait_for_job", "wait_for_job"]
+    assert _submitted_jobs(api) == [
+        {
+            "command": ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"],
+            "revision": "immutable-revision",
+            "results_path": f"runs/{name}-run",
+            "instructions": f"/source/.variants/{name}",
+        }
+        for name in ("control", "treatment")
+    ]
+
+
+def dispatch_persists_summary_without_credentials(api: MagicMock, *, tmp_path: Path) -> None:
+    compare.execute(_request(), output=tmp_path, namespace="owner")
     assert "private-token" not in (tmp_path / "jobs.json").read_text()
     assert (tmp_path / "summary.md").read_text() == "summary"
-
-
-def _assert_volumes(api: MagicMock) -> None:
-    for call in api.run_job.call_args_list:
-        assert (
-            call.kwargs["command"],
-            call.kwargs["volumes"][0].revision,
-            call.kwargs["volumes"][1].path.startswith("runs/"),
-            json.loads(call.kwargs["env"]["EVAL_VARIANT"])["source_dir"].startswith(
-                "/source/.variants/"
-            ),
-        ) == (
-            ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"],
-            "immutable-revision",
-            True,
-            True,
-        )
 
 
 @pytest.mark.parametrize("roles", [("control",), ("control", "treatment")])
@@ -153,10 +165,17 @@ def submission_failure_cancels_saved_job_ids(
     assert json.loads((tmp_path / "jobs.json").read_text())["jobs"] == {"control": "first-job"}
 
 
-def failed_remote_job_cancels_the_remaining_work(api: MagicMock, *, tmp_path: Path) -> None:
+def failed_remote_job_cancels_each_submitted_job(api: MagicMock, *, tmp_path: Path) -> None:
     api.wait_for_job.return_value = SimpleNamespace(status=SimpleNamespace(stage="ERROR"))
     with pytest.raises(RuntimeError, match="did not complete"):
         compare.execute(_request(), output=tmp_path, namespace="owner")
+    api.cancel_job.assert_has_calls(
+        [
+            call(job_id="control-job", namespace="owner"),
+            call(job_id="treatment-job", namespace="owner"),
+        ],
+        any_order=True,
+    )
     assert api.cancel_job.call_count == 2
 
 
@@ -345,34 +364,68 @@ def hosted_sources_require_committed_instruction_paths(
         source.instructions(variant, destination=tmp_path / "output", repository=tmp_path / "repo")
 
 
-@pytest.mark.parametrize(
-    ("reuse", "expected_jobs"),
-    [(False, {"plain", "concise", "detailed"}), (True, {"plain", "detailed"})],
+@dataclass(frozen=True)
+class ThreeWayRequest:
+    request: ComparisonRequest
+    expected_jobs: tuple[str, ...]
+
+
+@pytest.fixture(
+    params=[
+        pytest.param((None, ("plain", "concise", "detailed")), id="all-new"),
+        pytest.param(("saved", ("plain", "detailed")), id="reuse-concise"),
+    ]
 )
-def three_variants_share_one_execution_path(
-    api: MagicMock, *, tmp_path: Path, reuse: bool, expected_jobs: set[str]
-) -> None:
-    request = _request(("plain", "concise", "detailed"))
-    selections = list(request.variants)
-    if reuse:
-        selections[1] = selections[1].model_copy(update={"result_ref": "saved"})
-    request = request.model_copy(update={"variants": tuple(selections), "baseline": "concise"})
+def three_way(request: pytest.FixtureRequest, *, api: MagicMock) -> ThreeWayRequest:
+    saved_result, expected_jobs = request.param
+    comparison_request = _request(("plain", "concise", "detailed"))
+    plain, concise, detailed = comparison_request.variants
+    variants = (plain, concise.model_copy(update={"result_ref": saved_result}), detailed)
     api.run_job.side_effect = [
         SimpleNamespace(id="job-0"),
         SimpleNamespace(id="job-1"),
         SimpleNamespace(id="job-2"),
     ]
-    compare.execute(request, output=tmp_path, namespace="owner")
-    state = json.loads((tmp_path / "jobs.json").read_text())
-    assert (set(state["runs"]), set(state["jobs"]), api.run_job.call_count) == (
-        {"plain", "concise", "detailed"},
+    return ThreeWayRequest(
+        comparison_request.model_copy(update={"variants": variants, "baseline": "concise"}),
         expected_jobs,
-        len(expected_jobs),
     )
-    persisted = ComparisonRequest.model_validate_json((tmp_path / "request.json").read_text())
-    assert (persisted.baseline, persisted.variants) == ("concise", request.variants)
-    assert json.loads((tmp_path / "comparison.json").read_text())["baseline"] == "concise"
-    _assert_volumes(api)
+
+
+def three_way_comparison_records_every_run_and_only_new_jobs(
+    three_way: ThreeWayRequest, *, api: MagicMock, tmp_path: Path
+) -> None:
+    compare.execute(three_way.request, output=tmp_path, namespace="owner")
+    state = json.loads((tmp_path / "jobs.json").read_text())
+    assert set(state["runs"]) == {"plain", "concise", "detailed"}
+    assert set(state["jobs"]) == set(three_way.expected_jobs)
+    assert api.run_job.call_count == len(three_way.expected_jobs)
+
+
+def three_way_comparison_persists_the_requested_baseline(
+    three_way: ThreeWayRequest, *, tmp_path: Path
+) -> None:
+    compare.execute(three_way.request, output=tmp_path, namespace="owner")
+    saved = ComparisonRequest.model_validate_json((tmp_path / "request.json").read_text())
+    report = json.loads((tmp_path / "comparison.json").read_text())
+    assert saved.baseline == "concise"
+    assert saved.variants == three_way.request.variants
+    assert report["baseline"] == "concise"
+
+
+def three_way_comparison_pins_inputs_for_each_new_job(
+    three_way: ThreeWayRequest, *, tmp_path: Path, api: MagicMock
+) -> None:
+    compare.execute(three_way.request, output=tmp_path, namespace="owner")
+    assert _submitted_jobs(api) == [
+        {
+            "command": ["bash", "/source/evals/scripts/huggingface-bootstrap.sh"],
+            "revision": "immutable-revision",
+            "results_path": f"runs/{name}-run",
+            "instructions": f"/source/.variants/{name}",
+        }
+        for name in three_way.expected_jobs
+    ]
 
 
 def third_submission_failure_cancels_every_started_variant(

@@ -1,8 +1,10 @@
 """Exercise independent instruction variants through the real task builder."""
 
+import base64
 from pathlib import Path
 
 import pytest
+from inspect_ai.dataset import Dataset
 
 from evals.python import evaluation
 from evals.python.evaluation import EvaluationSettings, VariantSettings
@@ -18,12 +20,22 @@ def selected_variant_uses_its_own_snapshot(tmp_path: Path) -> None:
         evaluation.resolve_settings(epochs=2),
         request=EvaluationSettings(model="mockllm/model", variant=variant),
     )
-    assert [task.name for task in tasks] == ["treatment"]
-    assert tasks[0].metadata is not None
-    assert tasks[0].metadata["profile"] == "treatment"
-    assert any(
-        "instructions/skills/reasoning/SKILL.md" in (s.files or {}) for s in tasks[0].dataset
-    )
+    (task,) = tasks
+    assert task.name == "treatment"
+    assert task.metadata is not None
+    assert task.metadata["profile"] == "treatment"
+    contents = _mounted_skill_contents(task.dataset)
+    assert contents == {b"The edited instructions"}
+
+
+def _mounted_skill_contents(samples: Dataset) -> set[bytes]:
+    contents = set()
+    for sample in samples:
+        assert sample.files is not None
+        data_uri = sample.files["instructions/skills/reasoning/SKILL.md"]
+        _, encoded = data_uri.split(",", 1)
+        contents.add(base64.b64decode(encoded))
+    return contents
 
 
 def skillless_variant_does_not_load_instructions(tmp_path: Path) -> None:
@@ -37,6 +49,7 @@ def skillless_variant_does_not_load_instructions(tmp_path: Path) -> None:
         ),
     )
     assert len(tasks) == 1
+    assert len(tasks[0].dataset) > 0
     assert all(
         not name.startswith("instructions/") for s in tasks[0].dataset for name in (s.files or {})
     )
