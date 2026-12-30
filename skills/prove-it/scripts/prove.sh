@@ -67,7 +67,7 @@ settle() {
   delivered=$(digest "$deliverable")
   [[ -s $folder/promised ]] || fail "nothing was promised in $folder"
   while read -r name asked near_miss <&3; do
-    promises+="D.Promised{\"$name\", \"$asked\", \"$near_miss\"} <> "
+    promises+="D.Promised{D.Asked{\"$name\", \"$asked\"}, D.Contents{\"$near_miss\"}} <> "
     echo "$name: $(cat "$folder/promises/$name/asked/sentence")"
     expected=True
     for artifact in "$deliverable" "$folder/promises/$name/counterexample"; do
@@ -78,7 +78,7 @@ settle() {
     done
   done 3< "$folder/promised"
   while read -r name asked artifact result; do
-    answers+="T.Reading{D.ran(\"$name\", \"$asked\", \"$artifact\"), $result{}} <> "
+    answers+="T.Reading{T.TestSuite{\"$asked\", \"$artifact\", \"$name\"}, $result{}} <> "
   done < "$folder/answers"
   # Bend rejects imports through folders such as "1.2.0", so give it a copy with plain names.
   rm -rf "$folder/genius"
@@ -93,7 +93,7 @@ import ./genius/skills/prove-it/scripts/PROOF.bend as Laws
 
 def promises() -> List<&2, D.Promise>: ${promises}Nil{}
 def answers() -> List<&2, T.Fact>: ${answers}Nil{}
-def done() -> {D.done(promises, "$delivered", answers) == True{}: Bool}: {==}
+def done() -> {D.done(promises, D.Handed{D.Contents{"$delivered"}, answers}) == True{}: Bool}: {==}
 BEND
   local verdict=()
   command -v lean > /dev/null && verdict=(--verdict)

@@ -2,38 +2,71 @@ import Base
 import ../../../docs/proofs/types.bend as T
 import ../../../docs/proofs/reasoning/observation.bend as Obs
 import ../../../docs/proofs/reasoning/history.bend as History
-import ../../../docs/proofs/reasoning/SPEC.bend as Genius
 import ./deliverable.bend as D
 
-# Written out here, not borrowed from the code under proof: an answer belongs to
-# one sentence and check, one artifact, and one name.
-def question(name: String, asked: String, artifact: String) -> T.Source:
-  T.TestSuite{asked, artifact, name}
+# This file uses the types of the code under proof, but none of its functions.
 
-# GNS-004's evidence: this history holds an answer that agrees with the prediction.
-def Seen(+source: T.Source, expected: T.Answer(source), history: List<&2, T.Fact>) -> Data:
-  Obs.Evidence(source, T.Predict{expected}, History.answer_to(source, history))
+def about(question: D.Question, artifact: D.Artifact) -> T.Source:
+  match question artifact:
+    case D.Asked{name, id} D.Contents{artifact_id}: T.TestSuite{id, artifact_id, name}
 
-def Evidenced(promise: D.Promise, +deliverable: String, +history: List<&2, T.Fact>) -> Type:
-  match promise:
-    case D.Promised{+name, +asked, +near_miss}:
-      Seen(question(name, asked, deliverable), True{}, history) & Seen(question(name, asked, near_miss), False{}, history)
+# This answer is `value`, to this question, about this artifact.
+def Says(value: Bool, answer: T.Fact, question: D.Question, artifact: D.Artifact) -> Bool:
+  match question artifact:
+    case D.Asked{+name, +id} D.Contents{+artifact_id}:
+      Obs.supported(Obs.check(T.TestSuite{id, artifact_id, name}, T.Predict{value},
+        History.from_fact(T.TestSuite{id, artifact_id, name}, answer)))
 
-# The check said no to the deliverable, or yes to the near miss.
-def breaks(promise: D.Promise, +deliverable: String, +fact: T.Fact) -> Bool:
-  match promise:
-    case D.Promised{+name, +asked, +near_miss}:
-      Bool.or(D.against(question(name, asked, deliverable), True{}, History.from_fact(question(name, asked, deliverable), fact)),
-        D.against(question(name, asked, near_miss), False{}, History.from_fact(question(name, asked, near_miss), fact)))
+# GNS-004's evidence: the recorded answer to this question is `value`.
+def Observed(value: Bool, answers: List<&2, T.Fact>, question: D.Question, artifact: D.Artifact) -> Data:
+  match question artifact:
+    case D.Asked{+name, +id} D.Contents{+artifact_id}:
+      Obs.Evidence(T.TestSuite{id, artifact_id, name}, T.Predict{value},
+        History.answer_to(T.TestSuite{id, artifact_id, name}, answers))
 
-# The answer is about exactly what was promised: same sentence, check, and artifact.
-def concerns(promise: D.Promise, +deliverable: String, +fact: T.Fact) -> Bool:
-  match promise:
-    case D.Promised{+name, +asked, +near_miss}:
-      Bool.or(History.answers(question(name, asked, deliverable), fact), History.answers(question(name, asked, near_miss), fact))
+def Evidenced(promise: D.Promise, work: D.Work) -> Type:
+  match promise work:
+    case D.Promised{+question, near_miss} D.Handed{deliverable, +answers}:
+      Observed(True{}, answers, question, deliverable) & Observed(False{}, answers, question, near_miss)
 
-def Among(+promise: D.Promise, promises: List<&2, D.Promise>) -> Data:
-  Genius.Member(D.Promise, promise, promises)
+def EveryPromiseEvidenced(promises: List<&2, D.Promise>, +work: D.Work) -> Type:
+  match promises:
+    case Nil{}: Unit
+    case promise <> rest: Evidenced(promise, work) & EveryPromiseEvidenced(rest, work)
 
-def Recorded(+fact: T.Fact, history: List<&2, T.Fact>) -> Data:
-  Genius.Member(T.Fact, fact, history)
+# No promises, no evidence.
+def Proven(promises: List<&2, D.Promise>, work: D.Work) -> Type:
+  match promises:
+    case Nil{}: Empty
+    case promise <> rest: EveryPromiseEvidenced(promise <> rest, work)
+
+def SomeAnswerSays(value: Bool, answers: List<&2, T.Fact>, +question: D.Question, +artifact: D.Artifact) -> Bool:
+  match answers:
+    case Nil{}: False{}
+    case answer <> earlier:
+      +wanted: Bool = value
+      Bool.or(Says(wanted, answer, question, artifact), SomeAnswerSays(wanted, earlier, question, artifact))
+
+# Somewhere in the record, a check said no to the deliverable or yes to a near miss.
+def Refuted(promises: List<&2, D.Promise>, +work: D.Work) -> Bool:
+  match promises work:
+    case Nil{} _: False{}
+    case (D.Promised{+question, near_miss} <> rest) D.Handed{+deliverable, +answers}:
+      Bool.or(Bool.or(SomeAnswerSays(False{}, answers, question, deliverable), SomeAnswerSays(True{}, answers, question, near_miss)),
+        Refuted(rest, D.Handed{deliverable, answers}))
+
+# The answer is to a promised question, about the deliverable or its near miss.
+def Relevant(+answer: T.Fact, promises: List<&2, D.Promise>, +deliverable: D.Artifact) -> Bool:
+  match promises:
+    case Nil{}: False{}
+    case D.Promised{+question, near_miss} <> rest:
+      Bool.or(Bool.or(History.answers(about(question, deliverable), answer), History.answers(about(question, near_miss), answer)),
+        Relevant(answer, rest, deliverable))
+
+def Irrelevant(+answer: T.Fact, promises: List<&2, D.Promise>, work: D.Work) -> Data:
+  match work:
+    case D.Handed{deliverable, _}: {Relevant(answer, promises, deliverable) == False{}: Bool}
+
+def also(answer: T.Fact, work: D.Work) -> D.Work:
+  match work:
+    case D.Handed{deliverable, answers}: D.Handed{deliverable, answer <> answers}

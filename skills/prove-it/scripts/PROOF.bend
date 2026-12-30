@@ -11,7 +11,7 @@ import ./LAWS.bend as Laws
 def IsTrue(b: Bool) -> Data: {b == True{}: Bool}
 def IsFalse(b: Bool) -> Data: {b == False{}: Bool}
 
-def absurd(-A: Type, no: {False{} == True{}: Bool}) -> A: Empty.absurd(A, Logic.false_is_not_true(no))
+def absurd(-A: Type, no: IsTrue(False{})) -> A: Empty.absurd(A, Logic.false_is_not_true(no))
 
 def left(a: Bool, -b: Bool, yes: IsTrue(Bool.and(a, b))) -> IsTrue(a):
   match a:
@@ -33,148 +33,182 @@ def neither_right(a: Bool, +b: Bool, no: IsFalse(Bool.or(a, b))) -> IsFalse(b):
     case False{}: no
     case True{}: absurd(IsFalse(b), Equal.sym(Bool, True{}, False{}, no))
 
-def clash(a: Bool, yes: IsTrue(a), no: IsTrue(Bool.not(a))) -> Empty:
+def neither(a: Bool, +b: Bool, not_a: IsFalse(a), not_b: IsFalse(b)) -> IsFalse(Bool.or(a, b)):
   match a:
-    case True{}: Logic.false_is_not_true(no)
-    case False{}: Logic.false_is_not_true(yes)
+    case False{}: not_b
+    case True{}: absurd(IsFalse(True{}), Equal.sym(Bool, True{}, False{}, not_a))
 
-def either(+a: Bool, b: Bool, yes: IsTrue(Bool.or(a, b)), not_a: IsTrue(a) -> Empty, not_b: IsTrue(b) -> Empty) -> Empty:
+def denied(a: Bool, yes: IsTrue(Bool.not(a))) -> IsFalse(a):
   match a:
-    case True{}: not_a({==})
-    case False{}: not_b(yes)
+    case False{}: {==}
+    case True{}: absurd(IsFalse(True{}), yes)
 
-# Settled.
+def excluded(+a: Bool, +b: Bool, if_a: IsTrue(a) -> IsFalse(b), yes: IsTrue(b)) -> IsFalse(a):
+  match a b:
+    case False{} _: {==}
+    case True{} True{}: if_a({==})
+    case True{} False{}: absurd(IsFalse(True{}), yes)
 
-def seen(+source: T.Source, +expected: T.Answer(source), +history: List<&2, T.Fact>,
-  yes: IsTrue(D.settled(source, expected, history))) -> Spec.Seen(source, expected, history):
-  Obs.checked_evidence(source, T.Predict{expected}, History.answer_to(source, history),
-    left(Obs.supported(Model.verdict(source, T.Predict{expected}, history)), D.never_against(source, expected, history), yes))
+# Evidence.
 
-def never_step(+source: T.Source, +expected: T.Answer(source), +head: T.Fact, +tail: List<&2, T.Fact>, +fact: T.Fact,
-  +yes: IsTrue(D.never_against(source, expected, head <> tail)), recorded: Spec.Recorded(fact, head <> tail),
-  bad: IsTrue(D.against(source, expected, History.from_fact(source, fact))),
-  again: IsTrue(D.never_against(source, expected, tail)) -> Spec.Recorded(fact, tail)
-    -> IsTrue(D.against(source, expected, History.from_fact(source, fact))) -> Empty) -> Empty:
-  match recorded:
-    case Inl{same}:
-      clash(D.against(source, expected, History.from_fact(source, head)),
-        (%same: IsTrue(D.against(source, expected, History.from_fact(source, _))) bad),
-        left(Bool.not(D.against(source, expected, History.from_fact(source, head))), D.never_against(source, expected, tail), yes))
-    case Inr{later}:
-      again(right(Bool.not(D.against(source, expected, History.from_fact(source, head))), D.never_against(source, expected, tail), yes),
-        later, bad)
+def Shown(claim: D.Claim, answers: List<&2, T.Fact>) -> Data:
+  match claim:
+    case D.Expect{question, artifact, expected}: Spec.Observed(expected, answers, question, artifact)
 
-def never(+source: T.Source, +expected: T.Answer(source), +history: List<&2, T.Fact>, +fact: T.Fact,
-  yes: IsTrue(D.never_against(source, expected, history)), recorded: Spec.Recorded(fact, history),
-  bad: IsTrue(D.against(source, expected, History.from_fact(source, fact)))) -> Empty:
-  match history:
-    case Nil{}: recorded
-    case +head <> +tail:
-      never_step(source, expected, head, tail, fact, yes, recorded, bad,
-        y => r => b => never(source, expected, tail, fact, y, r, b))
+def shown(+claim: D.Claim, +answers: List<&2, T.Fact>, yes: IsTrue(D.settled(claim, answers))) -> Shown(claim, answers):
+  match claim:
+    case D.Expect{D.Asked{+name, +id}, D.Contents{+artifact}, +expected}:
+      +claim: D.Claim = D.Expect{D.Asked{name, id}, D.Contents{artifact}, expected}
+      +source: T.Source = T.TestSuite{id, artifact, name}
+      Obs.checked_evidence(source, T.Predict{expected}, History.answer_to(source, answers),
+        left(Obs.supported(Model.verdict(source, T.Predict{expected}, answers)), D.unopposed(claim, answers), yes))
 
-def settled_never(+source: T.Source, +expected: T.Answer(source), +history: List<&2, T.Fact>, +fact: T.Fact,
-  yes: IsTrue(D.settled(source, expected, history)), recorded: Spec.Recorded(fact, history),
-  bad: IsTrue(D.against(source, expected, History.from_fact(source, fact)))) -> Empty:
-  never(source, expected, history, fact,
-    right(Obs.supported(Model.verdict(source, T.Predict{expected}, history)), D.never_against(source, expected, history), yes),
-    recorded, bad)
+def promise_shown(+promise: D.Promise, +work: D.Work, +yes: IsTrue(D.kept(promise, work))) -> Spec.Evidenced(promise, work):
+  match promise work:
+    case D.Promised{+question, +near_miss} D.Handed{+deliverable, +answers}:
+      +passes: D.Claim = D.Expect{question, deliverable, True{}}
+      +rejects: D.Claim = D.Expect{question, near_miss, False{}}
+      (shown(passes, answers, left(D.settled(passes, answers), D.settled(rejects, answers), yes)),
+       shown(rejects, answers, right(D.settled(passes, answers), D.settled(rejects, answers), yes)))
 
-# An answer to a different question leaves the verdict where it was.
-def skip(+source: T.Source, +expected: T.Answer(source), +history: List<&2, T.Fact>, +observation: T.Observation<source>,
-  none: IsFalse(T.received(source, observation))) -> {
-    Bool.and(
-      Obs.supported(Obs.check(source, T.Predict{expected},
-        History.first_response(source, observation, _ => History.answer_to(source, history)))),
-      Bool.and(Bool.not(D.against(source, expected, observation)), D.never_against(source, expected, history)))
-    == D.settled(source, expected, history): Bool}:
-  match observation:
-    case T.NoResponse{}: {==}
-    case T.Returned{+actual}: absurd({
-      Bool.and(
-        Obs.supported(Obs.check(source, T.Predict{expected},
-          History.first_response(source, T.Returned{actual}, _ => History.answer_to(source, history)))),
-        Bool.and(Bool.not(D.against(source, expected, T.Returned{actual})), D.never_against(source, expected, history)))
-      == D.settled(source, expected, history): Bool}, Equal.sym(Bool, True{}, False{}, none))
-
-# Lists of promises.
-
-def all_of(+promises: List<&2, D.Promise>, +deliverable: String, +history: List<&2, T.Fact>,
-  yes: IsTrue(D.done(promises, deliverable, history))) -> IsTrue(D.all_kept(promises, deliverable, history)):
+def all_shown(+promises: List<&2, D.Promise>, +work: D.Work, +yes: IsTrue(D.all_kept(promises, work)))
+  -> Spec.EveryPromiseEvidenced(promises, work):
   match promises:
-    case Nil{}: {==}
-    case +promise <> +rest: yes
+    case Nil{}: Unit{}
+    case +promise <> +rest:
+      (promise_shown(promise, work, left(D.kept(promise, work), D.all_kept(rest, work), yes)),
+       all_shown(rest, work, right(D.kept(promise, work), D.all_kept(rest, work), yes)))
 
-def pick(+head: D.Promise, +tail: List<&2, D.Promise>, +deliverable: String, +history: List<&2, T.Fact>, +promise: D.Promise,
-  +yes: IsTrue(D.all_kept(head <> tail, deliverable, history)), promised: Spec.Among(promise, head <> tail),
-  again: IsTrue(D.all_kept(tail, deliverable, history)) -> Spec.Among(promise, tail)
-    -> IsTrue(D.kept(promise, deliverable, history))) -> IsTrue(D.kept(promise, deliverable, history)):
-  match promised:
-    case Inl{same}:
-      %Equal.sym(D.Promise, promise, head, same): IsTrue(D.kept(_, deliverable, history))
-      left(D.kept(head, deliverable, history), D.all_kept(tail, deliverable, history), yes)
-    case Inr{later}:
-      again(right(D.kept(head, deliverable, history), D.all_kept(tail, deliverable, history), yes), later)
+# One bad answer.
 
-def one_of(+promises: List<&2, D.Promise>, +deliverable: String, +history: List<&2, T.Fact>, +promise: D.Promise,
-  yes: IsTrue(D.all_kept(promises, deliverable, history)), promised: Spec.Among(promise, promises))
-  -> IsTrue(D.kept(promise, deliverable, history)):
-  match promises:
-    case Nil{}: Empty.absurd(IsTrue(D.kept(promise, deliverable, history)), promised)
-    case +head <> +tail:
-      pick(head, tail, deliverable, history, promise, yes, promised,
-        y => p => one_of(tail, deliverable, history, promise, y, p))
+def Opposed(claim: D.Claim, answers: List<&2, T.Fact>) -> Bool:
+  match claim:
+    case D.Expect{question, artifact, expected}: Spec.SomeAnswerSays(Bool.not(expected), answers, question, artifact)
 
-def evidenced(+promise: D.Promise, +deliverable: String, +history: List<&2, T.Fact>,
-  +yes: IsTrue(D.kept(promise, deliverable, history))) -> Spec.Evidenced(promise, deliverable, history):
-  match promise:
-    case D.Promised{+name, +asked, +near_miss}:
-      (seen(D.ran(name, asked, deliverable), True{}, history,
-        left(D.settled(D.ran(name, asked, deliverable), True{}, history), D.settled(D.ran(name, asked, near_miss), False{}, history), yes)),
-       seen(D.ran(name, asked, near_miss), False{}, history,
-        right(D.settled(D.ran(name, asked, deliverable), True{}, history), D.settled(D.ran(name, asked, near_miss), False{}, history), yes)))
+def unopposed(+claim: D.Claim, +answers: List<&2, T.Fact>, +yes: IsTrue(D.unopposed(claim, answers)))
+  -> IsFalse(Opposed(claim, answers)):
+  match claim answers:
+    case D.Expect{D.Asked{+name, +id}, D.Contents{+artifact}, +expected} Nil{}: {==}
+    case D.Expect{D.Asked{+name, +id}, D.Contents{+artifact}, +expected} Con{+answer, +earlier}:
+      +claim: D.Claim = D.Expect{D.Asked{name, id}, D.Contents{artifact}, expected}
+      +bad: Bool = D.confirms(answer, D.opposite(claim))
+      neither(bad, Opposed(claim, earlier),
+        denied(bad, left(Bool.not(bad), D.unopposed(claim, earlier), yes)),
+        unopposed(claim, earlier, right(Bool.not(bad), D.unopposed(claim, earlier), yes)))
 
-def unbroken(+promise: D.Promise, +deliverable: String, +history: List<&2, T.Fact>, +fact: T.Fact,
-  +yes: IsTrue(D.kept(promise, deliverable, history)), +recorded: Spec.Recorded(fact, history),
-  bad: IsTrue(Spec.breaks(promise, deliverable, fact))) -> Empty:
-  match promise:
-    case D.Promised{+name, +asked, +near_miss}:
-      either(
-        D.against(D.ran(name, asked, deliverable), True{}, History.from_fact(D.ran(name, asked, deliverable), fact)),
-        D.against(D.ran(name, asked, near_miss), False{}, History.from_fact(D.ran(name, asked, near_miss), fact)),
-        bad,
-        b => settled_never(D.ran(name, asked, deliverable), True{}, history, fact,
-          left(D.settled(D.ran(name, asked, deliverable), True{}, history), D.settled(D.ran(name, asked, near_miss), False{}, history), yes),
-          recorded, b),
-        b => settled_never(D.ran(name, asked, near_miss), False{}, history, fact,
-          right(D.settled(D.ran(name, asked, deliverable), True{}, history), D.settled(D.ran(name, asked, near_miss), False{}, history), yes),
-          recorded, b))
+def settled_unopposed(+claim: D.Claim, +answers: List<&2, T.Fact>, yes: IsTrue(D.settled(claim, answers)))
+  -> IsFalse(Opposed(claim, answers)):
+  unopposed(claim, answers,
+    right(Obs.supported(Model.verdict(D.source(claim), D.predicted(claim), answers)), D.unopposed(claim, answers), yes))
+
+def not_refuted(+promises: List<&2, D.Promise>, +work: D.Work, +yes: IsTrue(D.all_kept(promises, work)))
+  -> IsFalse(Spec.Refuted(promises, work)):
+  match promises work:
+    case Nil{} _: {==}
+    case (D.Promised{+question, +near_miss} <> +rest) D.Handed{+deliverable, +answers}:
+      +work: D.Work = D.Handed{deliverable, answers}
+      +passes: D.Claim = D.Expect{question, deliverable, True{}}
+      +rejects: D.Claim = D.Expect{question, near_miss, False{}}
+      +both: IsTrue(D.kept(D.Promised{question, near_miss}, work)) =
+        left(D.kept(D.Promised{question, near_miss}, work), D.all_kept(rest, work), yes)
+      neither(Bool.or(Opposed(passes, answers), Opposed(rejects, answers)), Spec.Refuted(rest, work),
+        neither(Opposed(passes, answers), Opposed(rejects, answers),
+          settled_unopposed(passes, answers, left(D.settled(passes, answers), D.settled(rejects, answers), both)),
+          settled_unopposed(rejects, answers, right(D.settled(passes, answers), D.settled(rejects, answers), both))),
+        not_refuted(rest, work, right(D.kept(D.Promised{question, near_miss}, work), D.all_kept(rest, work), yes)))
+
+# Nothing else.
+
+# What `settled` computes once the newest answer has been read as `observation`.
+def Unmoved(claim: D.Claim, +answers: List<&2, T.Fact>, observation: T.Observation<D.source(claim)>) -> Data:
+  match claim:
+    case D.Expect{D.Asked{+name, +id}, D.Contents{+artifact}, +expected}:
+      +claim: D.Claim = D.Expect{D.Asked{name, id}, D.Contents{artifact}, expected}
+      +source: T.Source = T.TestSuite{id, artifact, name}
+      +seen: T.Observation<source> = observation
+      {Bool.and(
+        Obs.supported(Obs.check(source, T.Predict{expected}, History.first_response(source, seen, _ => History.answer_to(source, answers)))),
+        Bool.and(Bool.not(Obs.supported(Obs.check(source, T.Predict{Bool.not(expected)}, seen))), D.unopposed(claim, answers)))
+      == D.settled(claim, answers): Bool}
+
+def unmoved(+claim: D.Claim, +answers: List<&2, T.Fact>, +observation: T.Observation<D.source(claim)>,
+  none: IsFalse(T.received(D.source(claim), observation))) -> Unmoved(claim, answers, observation):
+  match claim observation:
+    case D.Expect{D.Asked{+name, +id}, D.Contents{+artifact}, +expected} T.NoResponse{}: {==}
+    case D.Expect{D.Asked{+name, +id}, D.Contents{+artifact}, +expected} T.Returned{+actual}:
+      absurd(Unmoved(D.Expect{D.Asked{name, id}, D.Contents{artifact}, expected}, answers, T.Returned{actual}),
+        Equal.sym(Bool, True{}, False{}, none))
+
+def Same(claim: D.Claim, answer: T.Fact, answers: List<&2, T.Fact>) -> Data:
+  +c: D.Claim = claim
+  +earlier: List<&2, T.Fact> = answers
+  {D.settled(c, answer <> earlier) == D.settled(c, earlier): Bool}
+
+def same(+claim: D.Claim, +answer: T.Fact, +answers: List<&2, T.Fact>,
+  none: IsFalse(History.answers(D.source(claim), answer))) -> Same(claim, answer, answers):
+  match claim:
+    case D.Expect{D.Asked{+name, +id}, D.Contents{+artifact}, +expected}:
+      unmoved(D.Expect{D.Asked{name, id}, D.Contents{artifact}, expected}, answers,
+        History.from_fact(T.TestSuite{id, artifact, name}, answer), none)
+
+def kept_same(+promise: D.Promise, +work: D.Work, +answer: T.Fact, +none: Spec.Irrelevant(answer, promise <> Nil{}, work))
+  -> {D.kept(promise, Spec.also(answer, work)) == D.kept(promise, work): Bool}:
+  match promise work:
+    case D.Promised{D.Asked{+name, +id}, D.Contents{+near}} D.Handed{D.Contents{+made}, +answers}:
+      +passes: D.Claim = D.Expect{D.Asked{name, id}, D.Contents{made}, True{}}
+      +rejects: D.Claim = D.Expect{D.Asked{name, id}, D.Contents{near}, False{}}
+      +about_made: Bool = History.answers(D.source(passes), answer)
+      +about_near: Bool = History.answers(D.source(rejects), answer)
+      +neither_one: IsFalse(Bool.or(about_made, about_near)) = neither_left(Bool.or(about_made, about_near), False{}, none)
+      %Equal.sym(Bool, D.settled(passes, answer <> answers), D.settled(passes, answers),
+        same(passes, answer, answers, neither_left(about_made, about_near, neither_one))):
+        {Bool.and(_, D.settled(rejects, answer <> answers)) == Bool.and(D.settled(passes, answers), D.settled(rejects, answers)): Bool}
+      %Equal.sym(Bool, D.settled(rejects, answer <> answers), D.settled(rejects, answers),
+        same(rejects, answer, answers, neither_right(about_made, about_near, neither_one))):
+        {Bool.and(D.settled(passes, answers), _) == Bool.and(D.settled(passes, answers), D.settled(rejects, answers)): Bool}
+      {==}
+
+def all_same(+promises: List<&2, D.Promise>, +work: D.Work, +answer: T.Fact, +none: Spec.Irrelevant(answer, promises, work))
+  -> {D.all_kept(promises, Spec.also(answer, work)) == D.all_kept(promises, work): Bool}:
+  match promises work:
+    case Nil{} _: {==}
+    case Con{D.Promised{+question, +near_miss}, +rest} D.Handed{+deliverable, +answers}:
+      +promise: D.Promise = D.Promised{question, near_miss}
+      +work: D.Work = D.Handed{deliverable, answers}
+      +more: D.Work = D.Handed{deliverable, answer <> answers}
+      +here: Bool = Bool.or(History.answers(Spec.about(question, deliverable), answer), History.answers(Spec.about(question, near_miss), answer))
+      +later: Bool = Spec.Relevant(answer, rest, deliverable)
+      %Equal.sym(Bool, D.kept(promise, more), D.kept(promise, work),
+        kept_same(promise, work, answer, neither(here, False{}, neither_left(here, later, none), {==}))):
+        {Bool.and(_, D.all_kept(rest, more)) == Bool.and(D.kept(promise, work), D.all_kept(rest, work)): Bool}
+      %Equal.sym(Bool, D.all_kept(rest, more), D.all_kept(rest, work),
+        all_same(rest, work, answer, neither_right(here, later, none))):
+        {Bool.and(D.kept(promise, work), _) == Bool.and(D.kept(promise, work), D.all_kept(rest, work)): Bool}
+      {==}
 
 # The laws.
 
-def Laws.done_needs_evidence(promises, deliverable, history, done, promise, promised):
-  evidenced(promise, deliverable, history,
-    one_of(promises, deliverable, history, promise, all_of(promises, deliverable, history, done), promised))
+def Laws.done_needs_evidence(promises, work, done):
+  match promises:
+    case Nil{}: Logic.false_is_not_true(done)
+    case +promise <> +rest: all_shown(promise <> rest, work, done)
 
-def Laws.one_bad_answer_is_final(promises, deliverable, history, done, promise, promised, fact, recorded, bad):
-  unbroken(promise, deliverable, history, fact,
-    one_of(promises, deliverable, history, promise, all_of(promises, deliverable, history, done), promised), recorded, bad)
+def Laws.one_bad_answer_is_final(promises, work, refuted):
+  match promises:
+    case Nil{}: {==}
+    case +promise <> +rest:
+      excluded(D.all_kept(promise <> rest, work), Spec.Refuted(promise <> rest, work),
+        kept => not_refuted(promise <> rest, work, kept), refuted)
 
-def Laws.nothing_else_counts(promise, deliverable, history, fact, unrelated):
-  match promise:
-    case D.Promised{+name, +asked, +near_miss}:
-      +made: T.Source = D.ran(name, asked, deliverable)
-      +miss: T.Source = D.ran(name, asked, near_miss)
-      +no: IsFalse(Bool.or(History.answers(made, fact), History.answers(miss, fact))) = unrelated
-      %Equal.sym(Bool, D.settled(made, True{}, fact <> history), D.settled(made, True{}, history),
-        skip(made, True{}, history, History.from_fact(made, fact), neither_left(History.answers(made, fact), History.answers(miss, fact), no))):
-        {Bool.and(_, D.settled(miss, False{}, fact <> history)) == D.kept(D.Promised{name, asked, near_miss}, deliverable, history): Bool}
-      %Equal.sym(Bool, D.settled(miss, False{}, fact <> history), D.settled(miss, False{}, history),
-        skip(miss, False{}, history, History.from_fact(miss, fact), neither_right(History.answers(made, fact), History.answers(miss, fact), no))):
-        {Bool.and(D.settled(made, True{}, history), _) == D.kept(D.Promised{name, asked, near_miss}, deliverable, history): Bool}
-      {==}
+def Laws.nothing_else_counts(promises, work, answer, irrelevant):
+  match promises:
+    case Nil{}: {==}
+    case +promise <> +rest: all_same(promise <> rest, work, answer, irrelevant)
 
 # The laws would also hold if nothing were ever done. Honest work is.
-def honest_work_is_done() -> {D.done(D.Promised{"total", "asked", "near miss"} <> Nil{}, "work",
-  T.Reading{D.ran("total", "asked", "work"), True{}} <> T.Reading{D.ran("total", "asked", "near miss"), False{}} <> Nil{})
-  == True{}: Bool}: {==}
+def honest_work_is_done() -> IsTrue(D.done(
+  D.Promised{D.Asked{"total", "check"}, D.Contents{"near miss"}} <> Nil{},
+  D.Handed{D.Contents{"work"},
+    T.Reading{T.TestSuite{"check", "work", "total"}, True{}} <>
+    T.Reading{T.TestSuite{"check", "near miss", "total"}, False{}} <> Nil{}})):
+  {==}

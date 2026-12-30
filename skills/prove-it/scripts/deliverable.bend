@@ -4,42 +4,60 @@ import ../../../docs/proofs/reasoning/observation.bend as Obs
 import ../../../docs/proofs/reasoning/history.bend as History
 import ../../../docs/proofs/reasoning/main.bend as Model
 
-# Made before the work. `asked` is the sentence and its check; `near_miss` is
-# something the check must reject. Both are ids of the contents.
+# A sentence and its check, under one id of their contents.
+type Question is Data:
+  Asked{name: String, id: String}
+
+type Artifact is Data:
+  Contents{id: String}
+
+# Made before the work: a question, and something the check must say no to.
 type Promise is Data:
-  Promised{name: String, asked: String, near_miss: String}
+  Promised{question: Question, near_miss: Artifact}
 
-def ran(name: String, asked: String, artifact: String) -> T.Source:
-  T.TestSuite{asked, artifact, name}
+# What was handed over, and every answer recorded so far.
+type Work is Data:
+  Handed{deliverable: Artifact, answers: List<&2, T.Fact>}
 
-# A recorded answer that goes against what was expected of this source.
-def against(+source: T.Source, expected: T.Answer(source), observation: T.Observation<source>) -> Bool:
-  match observation:
-    case T.NoResponse{}: False{}
-    case T.Returned{actual}: Bool.not(Obs.agrees(source, expected, actual))
+type Claim is Data:
+  Expect{question: Question, artifact: Artifact, expected: Bool}
 
-def never_against(+source: T.Source, +expected: T.Answer(source), history: List<&2, T.Fact>) -> Bool:
-  match history:
+def opposite(claim: Claim) -> Claim:
+  match claim:
+    case Expect{question, artifact, expected}: Expect{question, artifact, Bool.not(expected)}
+
+def source(claim: Claim) -> T.Source:
+  match claim:
+    case Expect{Asked{name, id}, Contents{artifact}, _}: T.TestSuite{id, artifact, name}
+
+def predicted(claim: Claim) -> T.Hypothesis<source(claim)>:
+  match claim:
+    case Expect{Asked{name, id}, Contents{artifact}, expected}: T.Predict{expected}
+
+def confirms(fact: T.Fact, +claim: Claim) -> Bool:
+  Obs.supported(Obs.check(source(claim), predicted(claim), History.from_fact(source(claim), fact)))
+
+def unopposed(+claim: Claim, answers: List<&2, T.Fact>) -> Bool:
+  match answers:
     case Nil{}: True{}
-    case +fact <> +earlier:
-      Bool.and(Bool.not(against(source, expected, History.from_fact(source, fact))), never_against(source, expected, earlier))
+    case +answer <> +earlier: Bool.and(Bool.not(confirms(answer, opposite(claim))), unopposed(claim, earlier))
 
-# GNS-004 needs a supporting answer. No other answer to the same question may disagree.
-def settled(+source: T.Source, +expected: T.Answer(source), +history: List<&2, T.Fact>) -> Bool:
-  Bool.and(Obs.supported(Model.verdict(source, T.Predict{expected}, history)), never_against(source, expected, history))
+# GNS-004 needs a supporting answer. No recorded answer may say the opposite.
+def settled(+claim: Claim, +answers: List<&2, T.Fact>) -> Bool:
+  Bool.and(Obs.supported(Model.verdict(source(claim), predicted(claim), answers)), unopposed(claim, answers))
 
-def kept(promise: Promise, +deliverable: String, +history: List<&2, T.Fact>) -> Bool:
-  match promise:
-    case Promised{+name, +asked, +near_miss}:
-      Bool.and(settled(ran(name, asked, deliverable), True{}, history), settled(ran(name, asked, near_miss), False{}, history))
+def kept(promise: Promise, work: Work) -> Bool:
+  match promise work:
+    case Promised{+question, near_miss} Handed{deliverable, +answers}:
+      Bool.and(settled(Expect{question, deliverable, True{}}, answers), settled(Expect{question, near_miss, False{}}, answers))
 
-def all_kept(promises: List<&2, Promise>, +deliverable: String, +history: List<&2, T.Fact>) -> Bool:
+def all_kept(promises: List<&2, Promise>, +work: Work) -> Bool:
   match promises:
     case Nil{}: True{}
-    case +promise <> +rest: Bool.and(kept(promise, deliverable, history), all_kept(rest, deliverable, history))
+    case promise <> rest: Bool.and(kept(promise, work), all_kept(rest, work))
 
 # Promising nothing proves nothing.
-def done(promises: List<&2, Promise>, deliverable: String, history: List<&2, T.Fact>) -> Bool:
+def done(promises: List<&2, Promise>, work: Work) -> Bool:
   match promises:
     case Nil{}: False{}
-    case +promise <> +rest: all_kept(promise <> rest, deliverable, history)
+    case promise <> rest: all_kept(promise <> rest, work)
