@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from functools import partial, wraps
@@ -29,12 +30,29 @@ WORKSPACE = "workspace/"
 NESTING = NESTING_LIMIT - 1
 
 
+def decode_reply(text: str) -> JsonValue:
+    """Decode a reply that is only JSON, optionally fenced; anything else is a null response."""
+    text = text.strip()
+    fenced = text.startswith("```json\n") and text.endswith("\n```")
+    with suppress(ValueError, RecursionError):
+        return cast(JsonValue, json.loads(text[8:-4] if fenced else text))
+    return None
+
+
 def decode_response(text: str) -> JsonValue:
-    """Decode a JSON reply, or the final paragraph after prose; anything else is a null response."""
-    for candidate in (text.strip(), text.rsplit("\n\n", 1)[-1].strip()):
-        fenced = candidate.startswith("```json\n") and candidate.endswith("\n```")
+    """Decode a JSON reply, or the object that ends it after prose or leaked reasoning."""
+    reply = decode_reply(text)
+    return final_object(text) if reply is None else reply
+
+
+def final_object(text: str) -> JsonValue:
+    """The outermost JSON object that ends the text, or null when none does."""
+    text = text.strip().removesuffix("\n```")
+    for start in (match.start() for match in re.finditer("{", text)):
         with suppress(ValueError, RecursionError):
-            return cast(JsonValue, json.loads(candidate[8:-4] if fenced else candidate))
+            value, end = json.JSONDecoder().raw_decode(text, start)
+            if end == len(text):
+                return cast(JsonValue, value)
     return None
 
 
@@ -147,6 +165,7 @@ async def score_sample(  # noqa: PLR0917 - Inspect calls scorers positionally
             },
             "verifier_metadata": evidence.metadata_json(),
             "changed_files": changed,
+            "only_json": decode_reply(completion) is not None,
             "facts": facts,
             "unrepresentable": unrepresentable({"response": response, **facts}),
             "agent_failure": failure,

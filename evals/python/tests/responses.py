@@ -6,6 +6,7 @@ from genius_bench import Outcome, Verification
 from pydantic import JsonValue
 
 from evals.python.integrations.inspect.scoring import (
+    decode_reply,
     decode_response,
     observed,
     representable,
@@ -21,8 +22,20 @@ from evals.python.integrations.inspect.scoring import (
         '\u2003{"choice":"B","reason":"Cheap"}\u2003',
         'Cheap wins.\n\n{"choice":"B","reason":"Cheap"}',
         'TL;DR: B.\n\nObserved: cheap.\n\n```json\n{"choice":"B","reason":"Cheap"}\n```',
+        '<think signature="[{&quot;text&quot;: {}}]">\n{"choice":"B","reason":"Cheap"}',
+        'Need only JSON.{"choice":"B","reason":"Cheap"}',
+        '{"choice":"A"} is wrong. {"choice":"B","reason":"Cheap"}',
     ],
-    ids=["plain", "fenced", "unicode-spaces", "final-paragraph", "final-fenced-paragraph"],
+    ids=[
+        "plain",
+        "fenced",
+        "unicode-spaces",
+        "final-paragraph",
+        "final-fenced-paragraph",
+        "leaked-reasoning",
+        "same-line-prose",
+        "restated-answer",
+    ],
 )
 def json_and_fences_decode_to_native_values(text: str) -> None:
     assert decode_response(text) == {"choice": "B", "reason": "Cheap"}
@@ -31,7 +44,7 @@ def json_and_fences_decode_to_native_values(text: str) -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "```json\n{}",
+        "```json\n{",
         "not JSON",
         "[" * 10_000 + "]" * 10_000,
         '{"choice":/*comment*/"B"}',
@@ -39,6 +52,7 @@ def json_and_fences_decode_to_native_values(text: str) -> None:
         '{"choice":"B",}',
         '{"choice":"B"}\n\nThen I changed my mind.',
         "Prose first.\n\nnot JSON",
+        "{" * 10_000,
     ],
     ids=[
         "unclosed-fence",
@@ -49,10 +63,20 @@ def json_and_fences_decode_to_native_values(text: str) -> None:
         "trailing-comma",
         "trailing-prose",
         "invalid-final-paragraph",
+        "unclosed-objects",
     ],
 )
 def malformed_candidates_produce_a_null_response(text: str) -> None:
     assert decode_response(text) is None
+
+
+def ending_object_is_decoded_whole() -> None:
+    assert decode_response('So: {"choice":{"id":"B"}}') == {"choice": {"id": "B"}}
+
+
+def only_a_bare_or_fenced_reply_is_just_json() -> None:
+    assert decode_reply('```json\n{"choice":"B"}\n```') == {"choice": "B"}
+    assert decode_reply('Cheap wins.\n\n{"choice":"B"}') is None
 
 
 @pytest.mark.parametrize("safe", [True, False])

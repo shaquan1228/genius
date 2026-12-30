@@ -111,6 +111,9 @@ Delivery diagnostics currently support reasoning cases.
 Inspect logs retain scores, verifier evidence, crashes, and cutoffs. Parent logs
 include sample lifecycle events and a final completeness report.
 
+An answer case is graded on the JSON object that ends the reply, so leaked reasoning does
+not hide the answer. The `only_json` metric reports whether the reply was only JSON.
+
 ## Use from Python
 
 Run Python with `uv run --project evals python` from the repository root.
