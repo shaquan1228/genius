@@ -1,6 +1,7 @@
 """The script gives Bend a true record. LAWS.bend covers what that record can prove."""
 
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -28,7 +29,7 @@ class ProveIt(unittest.TestCase):
         return path
 
     def run_prove(self, *arguments):
-        path = os.pathsep.join([str(Path(BEND).parent), os.environ["PATH"]])
+        path = os.pathsep.join([str(self.work / "commands"), str(Path(BEND).parent), os.environ["PATH"]])
         return subprocess.run(
             [str(PROVE), *map(str, arguments)], cwd=self.work, env=os.environ | {"PATH": path},
             check=False, capture_output=True, text=True, timeout=60,
@@ -50,6 +51,44 @@ class ProveIt(unittest.TestCase):
         self.assertIn("NOT PROVED", result.stdout)
         # Bend compared the answers and got False, so the library itself still checks.
         self.assertIn("- expected : False{}\n- observed : True{}\n", (self.work / "proof/bend.log").read_text())
+
+    def test_predict_refuses_an_unreadable_file_in_the_question(self):
+        (self.work / "commands").mkdir()
+        git = self.write(
+            "commands/git",
+            '#!/bin/sh\ncase "$*" in *./sentence) exit 1 ;; esac\n'
+            f'exec {shlex.quote(shutil.which("git"))} "$@"\n',
+        )
+        git.chmod(0o755)
+        result = self.predict()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cannot hash", result.stderr)
+        self.assertFalse((self.work / "proof/promised").exists())
+
+    def test_settle_refuses_a_filename_that_spans_digest_lines(self):
+        self.assertEqual(self.predict('test -d "$1" && echo true || echo false').returncode, 0)
+        (self.work / "folder").mkdir()
+        self.write("folder/first\nsecond", "contents")
+        result = self.settle("folder")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("newline", result.stdout)
+        self.assertFalse((self.work / "proof/answers").exists())
+
+    def test_settle_refuses_an_artifact_that_disappears_during_a_check(self):
+        check = 'if grep -q 50 "$1"; then echo false; else rm "$1"; echo true; fi'
+        self.assertEqual(self.predict(check).returncode, 0)
+        result = self.settle()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cannot hash deliverable", result.stdout)
+        self.assertFalse((self.work / "proof/answers").exists())
+
+    def test_settle_stops_when_an_answer_cannot_be_saved(self):
+        self.assertEqual(self.predict().returncode, 0)
+        (self.work / "proof/answers").mkdir()
+        result = self.settle()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cannot append to proof/answers", result.stdout)
+        self.assertFalse((self.work / "proof/proof.bend").exists())
 
     def test_a_kept_promise_is_proved(self):
         self.assertEqual(self.predict().returncode, 0)
@@ -87,6 +126,35 @@ class ProveIt(unittest.TestCase):
         self.assertIn("near-miss: stopped by total\n", result.stdout)
         self.assertIn("padded: GOT THROUGH\n", result.stdout)
         self.assertNotIn("NOT TESTED", result.stdout)
+
+    def test_try_requires_an_answer_before_reporting_a_fake_as_stopped(self):
+        check = 'if grep -q 50 "$1"; then echo false; else cat "$1"; fi'
+        self.assertEqual(self.predict(check).returncode, 0)
+        self.write("fake", "maybe\n")
+        result = self.run_prove("try", "proof", "fake")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("total", result.stderr)
+        self.assertFalse((self.work / "proof/fakes").exists())
+
+    def test_try_does_not_count_a_crash_as_a_rejection(self):
+        check = 'echo false; grep -q 50 "$1"'
+        self.assertEqual(self.predict(check).returncode, 0)
+        result = self.run_prove("try", "proof", "deliverable")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("total", result.stderr)
+        self.assertFalse((self.work / "proof/fakes").exists())
+
+    def test_try_names_only_checks_that_rejected_the_fake(self):
+        self.assertEqual(self.predict().returncode, 0)
+        check = self.write("second", '#!/bin/sh\necho false\ntest "$1" = near-miss\n')
+        check.chmod(0o755)
+        second = self.run_prove("predict", "proof", "other", "Another promise.", check, "near-miss")
+        self.assertEqual(second.returncode, 0)
+        self.write("fake", "total: 40\n")
+        result = self.run_prove("try", "proof", "fake")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("no answer for fake from: other", result.stderr)
+        self.assertEqual((self.work / "proof/fakes").read_text(), "  fake: stopped by total\n")
 
     def test_a_wrong_deliverable_is_refused(self):
         self.predict()
