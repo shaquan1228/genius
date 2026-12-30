@@ -10,19 +10,19 @@ def about(question: D.Question, artifact: D.Artifact) -> T.Source:
   match question artifact:
     case D.Asked{name, id} D.Contents{artifact_id}: T.TestSuite{id, artifact_id, name}
 
-# This answer is `value`, to this question, about this artifact.
-def Says(value: Bool, answer: T.Fact, question: D.Question, artifact: D.Artifact) -> Bool:
+def prediction(question: D.Question, artifact: D.Artifact, value: Bool) -> T.Hypothesis<about(question, artifact)>:
   match question artifact:
-    case D.Asked{+name, +id} D.Contents{+artifact_id}:
-      Obs.supported(Obs.check(T.TestSuite{id, artifact_id, name}, T.Predict{value},
-        History.from_fact(T.TestSuite{id, artifact_id, name}, answer)))
+    case D.Asked{_, _} D.Contents{_}: T.Predict{value}
+
+# This answer is `value`, to this question, about this artifact.
+def Says(value: Bool, answer: T.Fact, +question: D.Question, +artifact: D.Artifact) -> Bool:
+  +source: T.Source = about(question, artifact)
+  Obs.supported(Obs.check(source, prediction(question, artifact, value), History.from_fact(source, answer)))
 
 # GNS-004's evidence: the recorded answer to this question is `value`.
-def Observed(value: Bool, answers: List<&2, T.Fact>, question: D.Question, artifact: D.Artifact) -> Data:
-  match question artifact:
-    case D.Asked{+name, +id} D.Contents{+artifact_id}:
-      Obs.Evidence(T.TestSuite{id, artifact_id, name}, T.Predict{value},
-        History.answer_to(T.TestSuite{id, artifact_id, name}, answers))
+def Observed(value: Bool, answers: List<&2, T.Fact>, +question: D.Question, +artifact: D.Artifact) -> Data:
+  +source: T.Source = about(question, artifact)
+  Obs.Evidence(source, prediction(question, artifact, value), History.answer_to(source, answers))
 
 def Evidenced(promise: D.Promise, work: D.Work) -> Type:
   match promise work:
