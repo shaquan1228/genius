@@ -80,4 +80,4 @@ See [evals/README.md](evals/README.md) for the full run, logs, and results.
 | `/genius:tcrei [task]` | Compose a paste-ready TCREI prompt for dispatching to another agent |
 | `/genius:bayesian [decision]` | Analyze a decision under uncertainty — options, Bayesian update, bounded verdict, counter-math |
 | `/genius:improve [what to improve]` | Make one small, reversible fix to scaffolding, docs, a comment, or a rule, in the file where it belongs |
-| `/genius:prove [rule]` | Prove that a small rule always holds, using Bend 2, and report what the proof covers |
+| `/genius:prove-it [what to prove]` | Commit to a deliverable up front, produce it, and let Bend decide whether it is done |

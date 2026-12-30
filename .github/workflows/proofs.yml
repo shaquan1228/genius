@@ -6,7 +6,7 @@ on:
     paths: &proof_paths
       - "docs/postulates/**"
       - "docs/proofs/**"
-      - "skills/prove/**"
+      - "skills/prove-it/**"
       - "tests/test_proof*.py"
       - "tests/fixtures/proofs/**"
       - ".github/scripts/install-*.sh"
@@ -29,5 +29,5 @@ jobs:
           python-version: "3.12"
       - name: Install pinned Bend 2 and Lean toolchains
         run: bash .github/scripts/install-proof-toolchain.sh "$RUNNER_TEMP/proof-toolchain"
-      - name: Check formal proofs, the prove example, and toolchain scripts
+      - name: Check formal proofs, the prove-it skill, and toolchain scripts
         run: python3 -m unittest discover -s tests -p 'test_proof*.py' -v
