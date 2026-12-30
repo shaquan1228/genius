@@ -1,19 +1,16 @@
 """Download pinned HumanEval+ records and map them to canonical case declarations."""
 
-import gzip
-import hashlib
-import os
-import urllib.request
 from collections.abc import Iterable
+from functools import partial
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from kernel import Instruction, Reference, SourceFile, Task
 from pydantic import BaseModel, ConfigDict, Field
 
 from evals.python import Declaration
 from evals.python.dataset import DatasetInfo
+from evals.python.dataset_download import cache_path, download
 from evals.python.integrations.evalplus import checks
 
 info = DatasetInfo(
@@ -66,32 +63,10 @@ def task(raw: str) -> Task:
 
 
 def _cache_path(sha256: str) -> Path:
-    root = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
-    return root / "genius-evals" / f"{sha256}.jsonl"
+    return cache_path(f"{sha256}.jsonl")
 
 
-def _download(*, source: str, sha256: str, destination: Path) -> bytes:
-    if destination.exists():
-        data = destination.read_bytes()
-    else:
-        with (
-            urllib.request.urlopen(source, timeout=60) as response,
-            gzip.GzipFile(fileobj=response) as stream,
-        ):
-            data = stream.read()
-    if hashlib.sha256(data).hexdigest() != sha256:
-        raise ValueError("Dataset checksum mismatch")
-    if not destination.exists():
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(dir=destination.parent, delete=False) as stream:
-            temporary = Path(stream.name)
-            try:
-                stream.write(data)
-                stream.close()
-                temporary.replace(destination)
-            finally:
-                temporary.unlink(missing_ok=True)
-    return data
+_download = partial(download, gzip_compressed=True)
 
 
 def cases() -> tuple[Declaration, ...]:
