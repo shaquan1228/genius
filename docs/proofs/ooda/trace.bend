@@ -25,26 +25,34 @@ def AtFirst(~Claim: T.Phase -> Type, +attempt: T.Attempt, oldest_first: List<&2,
     case T.Entry{key, phase} <> tail:
       OnMatch(T.same_attempt(attempt, key), Claim(phase), AtFirst(~Claim, attempt, tail))
 
-# Bend refines the goal in each branch when it matches on the attempt comparison.
-def on_match_agrees(~check: T.Phase -> Bool, ~Claim: T.Phase -> Type,
-  +matches: Bool, +phase: T.Phase,
-  -rest: Maybe<&2, T.Phase>, -Later: Type,
-  here: Unit -> Logic.SubjectAgrees(T.Phase, check, Claim, phase),
-  later: Unit -> Logic.Agreement(check_phase(check, rest), Later))
-  -> Logic.Agreement(check_phase(check,
-    List.find.if(T.Phase, phase, _ => rest, matches)),
-    OnMatch(matches, Claim(phase), Later)):
-  match matches:
-    case True{}: here(Unit{})
-    case False{}: later(Unit{})
+# A check on a phase, the claim it decides, and why the two always agree.
+type Rule is Type:
+  Decides{
+    check: T.Phase -> Bool,
+    Claim: T.Phase -> Type,
+    agrees: @+phase: T.Phase -> Logic.SubjectAgrees(T.Phase, check, Claim, phase)
+  }
 
-def first_agrees(~check: T.Phase -> Bool, ~Claim: T.Phase -> Type,
-  ~agrees: @+phase: T.Phase -> Logic.SubjectAgrees(T.Phase, check, Claim, phase),
-  +attempt: T.Attempt, +oldest_first: List<&2, T.TraceEvent>)
-  -> Logic.Agreement(check_phase(check, first_phase(attempt, oldest_first)), AtFirst(~Claim, attempt, oldest_first)):
+def check(rule: Rule) -> T.Phase -> Bool:
+  match rule:
+    case Decides{check, _, _}: check
+
+def Claim(rule: Rule) -> T.Phase -> Type:
+  match rule:
+    case Decides{_, Claim, _}: Claim
+
+def agrees(rule: Rule) -> @+phase: T.Phase -> Logic.Agreement(check(rule)(phase), Claim(rule)(phase)):
+  match rule:
+    case Decides{_, _, agrees}: agrees
+
+def first_agrees(~rule: Rule, +attempt: T.Attempt, +oldest_first: List<&2, T.TraceEvent>)
+  -> Logic.Agreement(check_phase(check(rule), first_phase(attempt, oldest_first)), AtFirst(~(Claim(rule)), attempt, oldest_first)):
   match oldest_first:
     case Nil{}: Logic.false_agrees_with_empty()
-    case T.Entry{key, phase} <> tail:
-      on_match_agrees(~check, ~Claim, T.same_attempt(attempt, key), phase,
-        first_phase(attempt, tail), AtFirst(~Claim, attempt, tail), _ => agrees(phase),
-        _ => first_agrees(~check, ~Claim, ~agrees, attempt, tail))
+    case T.Entry{+key, +phase} <> +tail:
+      Logic.by_cases(T.same_attempt(attempt, key),
+        matches => Logic.Agreement(
+          check_phase(check(rule), List.find.if(T.Phase, phase, _ => first_phase(attempt, tail), matches)),
+          OnMatch(matches, Claim(rule)(phase), AtFirst(~(Claim(rule)), attempt, tail))),
+        agrees(rule)(phase),
+        first_agrees(~rule, attempt, tail))

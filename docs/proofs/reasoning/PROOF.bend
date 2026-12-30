@@ -5,6 +5,7 @@ import ./source-laws.bend as Sources
 import ../types.bend as T
 import ./main.bend as Model
 import ./SPEC.bend as Spec
+import ./premises.bend as Premises
 import ./LAWS.bend as Laws
 
 def gate_agrees(+ctx: T.Context<T.ActionUse>) -> Logic.Agreement(Model.premise_gate(ctx), Spec.Predicates.ValidatedBefore(ctx)):
@@ -57,25 +58,12 @@ def Laws.gns006_structural_enforcement(ctx, premises):
     case Spec.EnforcementPremises{_, forward, effects}:
       (confirmed => Laws.gns006_validation_implies_enforcement(ctx, forward, confirmed), effects)
 
-def validation_burden(
-  -NonTrivial: Type,
-  -PrecededByObservation: Type,
-  -DistinguishesKnownFromAssumed: Type,
-  -DependsOn: Type,
-  -ValidatedIndependently: Type,
-  -Assumption: Type,
-  -CascadeRisk: Type,
-  gns001_observation_precedence: NonTrivial -> PrecededByObservation,
-  p1_observation_classifies: PrecededByObservation -> DistinguishesKnownFromAssumed,
-  p2_unvalidated_is_assumed: DistinguishesKnownFromAssumed -> (ValidatedIndependently -> Empty) -> Assumption,
-  p3_assumed_dependency_creates_risk: DependsOn -> Assumption -> CascadeRisk,
-  n_no_cascade_risk: CascadeRisk -> Empty,
-  trigger: NonTrivial & DependsOn
-) -> (ValidatedIndependently -> Empty) -> Empty:
-  (nontrivial, depends_on) = trigger
-  observed = gns001_observation_precedence(nontrivial)
-  classified = p1_observation_classifies(observed)
-  unvalidated =>
-    assumed = p2_unvalidated_is_assumed(classified, unvalidated)
-    risk = p3_assumed_dependency_creates_risk(depends_on, assumed)
-    n_no_cascade_risk(risk)
+def validation_burden(-Holds: Premises.Term -> Type, premises: Premises.Validation<Holds>,
+  nontrivial: Holds(Premises.NonTrivial{}), depends_on: Holds(Premises.DependsOn{}))
+  -> (Holds(Premises.ValidatedIndependently{}) -> Empty) -> Empty:
+  match premises:
+    case Premises.ValidationPremises{observed_first, observation_classifies, unvalidated_is_assumed,
+      assumed_dependency_creates_risk, no_cascade_risk}:
+      unvalidated =>
+        assumed = unvalidated_is_assumed(observation_classifies(observed_first(nontrivial)), unvalidated)
+        no_cascade_risk(assumed_dependency_creates_risk(depends_on, assumed))

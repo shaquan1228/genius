@@ -27,28 +27,23 @@ def required_from_spec(+a: Bool, +b: Bool, witness: Either<&2, &2, {a == True{} 
         case Inr{equal}:
           equal
 
-def required_gate_agrees(+required: Bool, -observed: Bool, -Expected: Type,
-  proof: {required == True{} : Bool}, agreement: Logic.Agreement(observed, Expected))
-  -> Logic.Agreement(Loop.allow_act(required, _ => observed), Expected):
-  %Equal.sym(Bool, required, True{}, proof) : Logic.Agreement(Loop.allow_act(_, _ => observed), Expected)
-  agreement
+def observation_rule() -> Trace.Rule:
+  Trace.Decides{Loop.is_recorded_observation, Spec.RecordedObservation, phase_agrees}
 
-def gate_agrees(+viable_approaches: Nat, +uncertain: Bool, +attempt: T.Attempt, +history: T.History<T.TraceEvent>,
-  nontrivial: T.NonTrivial(viable_approaches, uncertain))
-  -> Logic.Agreement(Loop.observation_allows_act(viable_approaches, uncertain, attempt, history), Spec.ObservedFirst(attempt, history)):
-  +multiple = Nat.is_lt(1n, viable_approaches)
-  required = required_from_spec(multiple, uncertain, nontrivial)
-  first = Trace.first_agrees(~Loop.is_recorded_observation, ~Spec.RecordedObservation, ~phase_agrees, attempt,
-    T.oldest_first(T.TraceEvent, history))
-  required_gate_agrees(Bool.or(multiple, uncertain), Loop.observed_first(attempt, history),
-    Spec.ObservedFirst(attempt, history), required, first)
+def gate_agrees(+step: T.Step, +history: T.History<T.TraceEvent>, nontrivial: T.NonTrivialStep(step))
+  -> Logic.Agreement(Loop.observation_allows_act(step, history), Spec.ObservedFirst(step, history)):
+  match step:
+    case T.AboutToAct{+attempt, +viable_approaches, +uncertain}:
+      +multiple: Bool = Nat.is_lt(1n, viable_approaches)
+      %Equal.sym(Bool, Bool.or(multiple, uncertain), True{}, required_from_spec(multiple, uncertain, nontrivial)):
+        Logic.Agreement(Loop.allow_act(_, _ => Loop.observed_first(attempt, history)),
+          Spec.ObservedFirst(T.AboutToAct{attempt, viable_approaches, uncertain}, history))
+      Trace.first_agrees(~observation_rule, attempt, T.oldest_first(T.TraceEvent, history))
 
-def Laws.gns001_observation_precedence(viable_approaches, uncertain, attempt, history, nontrivial, allowed):
-  agreement = gate_agrees(viable_approaches, uncertain, attempt, history, nontrivial)
-  Logic.agreement_sound(Loop.observation_allows_act(viable_approaches, uncertain, attempt, history),
-    Spec.ObservedFirst(attempt, history), agreement, allowed)
+def Laws.gns001_observation_precedence(step, history, nontrivial, allowed):
+  Logic.agreement_sound(Loop.observation_allows_act(step, history), Spec.ObservedFirst(step, history),
+    gate_agrees(step, history, nontrivial), allowed)
 
-def Laws.gns001_observation_gate_complete(viable_approaches, uncertain, attempt, history, nontrivial, observed):
-  agreement = gate_agrees(viable_approaches, uncertain, attempt, history, nontrivial)
-  Logic.agreement_complete(Loop.observation_allows_act(viable_approaches, uncertain, attempt, history),
-    Spec.ObservedFirst(attempt, history), agreement, observed)
+def Laws.gns001_observation_gate_complete(step, history, nontrivial, observed):
+  Logic.agreement_complete(Loop.observation_allows_act(step, history), Spec.ObservedFirst(step, history),
+    gate_agrees(step, history, nontrivial), observed)
