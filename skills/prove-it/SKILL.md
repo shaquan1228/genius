@@ -20,7 +20,8 @@ Take the request, or the current work if none is given. Predict the deliverable 
 
 - Choose the deliverable yourself. Ask what the user could open and see for themselves, with the least trust in you. Pick the strongest one the session can produce.
 - Look at the inputs first, then promise before you produce. A promise written after the result describes the result.
-- Each promise is one plain sentence about the deliverable that could turn out false. Together they cover the request. Any claim in the deliverable that no promise covers is still a hypothesis, so mark it as one.
+- Each promise is one plain sentence about the deliverable that could turn out false. Any claim in the deliverable that no promise covers is still a hypothesis, so mark it as one.
+- Account for every part of the request with `prove.sh cover`: promised, impossible, or left out. Start with what the user most needs. If they cannot have it, that is the first thing you tell them.
 - Observe the deliverable itself. A check of your own summary, log, or claim proves nothing.
 - The counterexample is a near miss: what a plausible but wrong attempt would hand over. An empty or unrelated file is not one.
 - When only judgment can settle a sentence, the check asks someone who did not produce the deliverable, and you say who. A fresh agent that sees only the deliverable counts. If nobody can answer, leave it as a hypothesis and do not promise it.
@@ -33,14 +34,14 @@ Take the request, or the current work if none is given. Predict the deliverable 
 
 - `prove.sh settle` prints `PROVED` for the exact deliverable you hand over.
 - The user can open the deliverable and follow it without this conversation.
-- Someone who reads only the promises would agree that they answer the request.
+- Someone who reads only the promises and what `cover` recorded would agree that nothing in the request is missing.
 - The report separates what was observed from what is still a hypothesis.
 
 ## Iterate
 
 1. **Observe.** Read the request and the session. Find what is really being asked and what would settle it.
-2. **Predict.** Name the deliverable. Write each promise, its check, and its counterexample, then record them with `prove.sh predict`. Show the user the promises, then continue.
-3. **Test the promises.** Give a tester the request and the folder, nothing else. It tries to make something that does not answer the request but gets a yes from every `promises/NAME/asked/check`. If it succeeds, start a new folder whose promises reject that fake, with the fake as a near miss. Stop when the tester fails, or after three rounds. A fake that still passes then is a known gap.
+2. **Predict.** Name the deliverable. Write each promise, its check, and its counterexample, then record them with `prove.sh predict`. Account for the request with `prove.sh cover`. Show the user the promises, then continue.
+3. **Test the promises.** Give a tester the request and the folder, nothing else. It tries to make something that does not answer the request but gets a yes from every `promises/NAME/asked/check`. Record each fake with `prove.sh try`. If one gets through, start a new folder whose promises reject it, with the fake as a near miss, and try every earlier fake again there. Stop when the tester fails, or after three rounds. A fake that still passes then is a known gap. If you strengthened the promises after the last round, say that nobody has tested them since.
 4. **Produce.** Make the deliverable.
 5. **Settle.** Open the deliverable and look at it as the user will. Then run `prove.sh settle`. On a refusal, find out whether the deliverable or the promise was wrong. Fix the deliverable and settle again.
-6. **Hand over.** Give the deliverable, what the tester tried, any known gap, each promise with what its check does and what it answered, every refusal, any promise you changed, and what remains a hypothesis.
+6. **Hand over.** Lead with any part of the request that is impossible or left out. Then give the deliverable, what the tester tried, any known gap, each promise with what its check does and what it answered, every refusal, any promise you changed, and what remains a hypothesis.

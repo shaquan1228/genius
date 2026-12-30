@@ -2,6 +2,9 @@
 # Record promises about a deliverable, then let Bend decide whether they were kept.
 #
 #   prove.sh predict FOLDER NAME "SENTENCE" CHECK COUNTEREXAMPLE
+#   prove.sh cover   FOLDER "PART OF THE REQUEST" promised NAME
+#   prove.sh cover   FOLDER "PART OF THE REQUEST" impossible|left-out "REASON"
+#   prove.sh try     FOLDER FAKE
 #   prove.sh settle  FOLDER DELIVERABLE
 #
 # CHECK is an executable that gets one path. Its last line of output is "true" or
@@ -57,6 +60,34 @@ predict() {
   echo "promised: $sentence"
 }
 
+# Say what became of one part of the request. `settle` repeats it beside the verdict.
+cover() {
+  [[ $# -eq 4 ]] || fail "cover needs FOLDER PART STATUS NAME-OR-REASON"
+  local folder=$1 part=$2 status=$3 detail=$4
+  [[ -n $part && -n $detail && $part$detail != *$'\n'* ]] || fail "PART and NAME-OR-REASON must each be one line"
+  case $status in
+    promised) [[ -e $folder/promises/$detail ]] || fail "no promise is named $detail" ;;
+    impossible | left-out) ;;
+    *) fail "STATUS must be promised, impossible or left-out" ;;
+  esac
+  mkdir -p "$folder"
+  echo "  $status: $part ($detail)" | tee -a "$folder/request"
+}
+
+# Run every promise's check on a tester's fake. One "no" is enough to stop it.
+try() {
+  [[ $# -eq 2 ]] || fail "try needs FOLDER FAKE"
+  local folder=$1 fake=$2 name rest stopped=""
+  [[ -e $fake ]] || fail "FAKE does not exist: $fake"
+  [[ -s $folder/promised ]] || fail "nothing was promised in $folder"
+  while read -r name rest <&3; do
+    [[ $(answer "$folder/promises/$name/asked/check" "$fake") == True ]] || stopped+=" $name"
+  done 3< "$folder/promised"
+  local outcome="GOT THROUGH"
+  [[ -z $stopped ]] || outcome="stopped by$stopped"
+  echo "  $fake: $outcome" | tee -a "$folder/fakes"
+}
+
 # Bend sees every answer so far, each under the ids of what actually ran. LAWS.bend says what counts.
 settle() {
   [[ $# -eq 2 ]] || fail "settle needs FOLDER DELIVERABLE"
@@ -66,6 +97,7 @@ settle() {
   local delivered promises="" answers="" broken="" name asked near_miss artifact result expected
   delivered=$(digest "$deliverable")
   [[ -s $folder/promised ]] || fail "nothing was promised in $folder"
+  [[ -s $folder/request ]] || fail "say what became of each part of the request with cover first"
   while read -r name asked near_miss <&3; do
     promises+="D.Promised{D.Asked{\"$name\", \"$asked\"}, D.Contents{\"$near_miss\"}} <> "
     echo "$name: $(cat "$folder/promises/$name/asked/sentence")"
@@ -95,10 +127,21 @@ def promises() -> List<&2, D.Promise>: ${promises}Nil{}
 def answers() -> List<&2, T.Fact>: ${answers}Nil{}
 def done() -> {D.done(promises, D.Handed{D.Contents{"$delivered"}, answers}) == True{}: Bool}: {==}
 BEND
+  echo "The request:"
+  cat "$folder/request"
+  if [[ -s $folder/fakes ]]; then
+    echo "Fakes tried against these promises:"
+    cat "$folder/fakes"
+  else
+    echo "NOT TESTED: nobody tried to get a fake past these promises."
+  fi
+  local missing
+  missing=$(grep -cv '^  promised: ' "$folder/request" || true)
   local verdict=()
   command -v lean > /dev/null && verdict=(--verdict)
   if BEND_NO_TELEMETRY=1 bend "$folder/proof.bend" ${verdict[@]+"${verdict[@]}"} > "$folder/bend.log" 2>&1; then
     echo "PROVED: the promises above hold for $deliverable. Nothing else in it was checked."
+    [[ $missing -eq 0 ]] || echo "BUT NOT EVERYTHING ASKED FOR: $missing part(s) of the request are impossible or left out, listed above."
   else
     echo "NOT PROVED:${broken:- something promised has changed, or an earlier answer disagrees}. See $folder/bend.log"
     return 1
@@ -106,8 +149,8 @@ BEND
 }
 
 case ${1:-} in
-  predict) "$@" ;;
+  predict | cover | try) "$@" ;;
   # Keep every attempt, so asking again until the answer changes leaves a trace.
   settle) "$@" 2>&1 | tee -a "${2:-.}/attempts.log" ;;
-  *) sed -n '2,8s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 2 ;;
+  *) sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac
