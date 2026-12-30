@@ -45,6 +45,14 @@ def NonTrivial(viable_approaches: Nat, uncertain: Bool) -> Data:
 type Attempt is Data:
   AttemptKey{action: Nat, number: Nat}
 
+# What is known when an attempt is about to act.
+type Step is Data:
+  AboutToAct{attempt: Attempt, viable_approaches: Nat, uncertain: Bool}
+
+def NonTrivialStep(step: Step) -> Data:
+  match step:
+    case AboutToAct{_, viable_approaches, uncertain}: NonTrivial(viable_approaches, uncertain)
+
 def same_attempt(a: Attempt, b: Attempt) -> Bool:
   match a b:
     case AttemptKey{action, number} AttemptKey{other_action, other_number}:

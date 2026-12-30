@@ -1,61 +1,34 @@
 import Base
 import ../logic.bend as Logic
+import ./premises.bend as Premises
 
-def justified_loads_fork(
-  -LoadsFork: Type,
-  -Tinkering: Type,
-  -Justified: Type,
-  alternatives: Logic.Xor(LoadsFork, Tinkering),
-  no_loading_rules_out_justification: (LoadsFork -> Empty) -> Justified -> Empty,
-  justified: Justified
-) -> LoadsFork:
+def loads_fork(-LoadsFork: Type, -Tinkering: Type, alternatives: Logic.Xor(LoadsFork, Tinkering),
+  not_without_loading: (LoadsFork -> Empty) -> Empty) -> LoadsFork:
   match alternatives:
     case Inl{(loading, _)}: loading
-    case Inr{(_, no_loading)}:
-      Empty.absurd(LoadsFork, no_loading_rules_out_justification(no_loading, justified))
+    case Inr{(_, no_loading)}: Empty.absurd(LoadsFork, not_without_loading(no_loading))
 
-def fork_loaded_iteration(
-  -Iteration: Type,
-  -DwellState: Data,
-  -LoadsFork: Type,
-  -Tinkering: Type,
-  -Justified: Type,
-  dwell_of_iteration: Iteration -> DwellState,
-  loading_or_tinkering: DwellState -> Logic.Xor(LoadsFork, Tinkering),
-  loading_justifies_iteration: DwellState -> LoadsFork -> Justified,
-  no_loading_rules_out_justification: DwellState -> (LoadsFork -> Empty) -> Justified -> Empty,
-  iteration: Iteration
-) -> Logic.Iff(Justified, LoadsFork):
-  +dwell = dwell_of_iteration(iteration)
-  alternatives = loading_or_tinkering(dwell)
-  (justified_loads_fork(LoadsFork, Tinkering, Justified, alternatives, no_loading_rules_out_justification(dwell)),
-   loading_justifies_iteration(dwell))
+def fork_loaded_iteration(-Dwell: Data, -Holds: Premises.Term -> Type, premises: Premises.ForkLoading<Dwell, Holds>,
+  iteration: Holds(Premises.Iteration{}))
+  -> Logic.Iff(Holds(Premises.Justified{}), Holds(Premises.LoadsFork{})):
+  match premises:
+    case Premises.ForkPremises{dwell_of, loading_or_tinkering, loading_justifies, only_loading_justifies}:
+      +dwell: Dwell = dwell_of(iteration)
+      (justified => loads_fork(Holds(Premises.LoadsFork{}), Holds(Premises.Tinkering{}), loading_or_tinkering(dwell),
+        no_loading => only_loading_justifies(dwell, no_loading, justified)),
+       loading_justifies(dwell))
 
-def tinkering_excludes_loading(
-  -LoadsFork: Type,
-  -Tinkering: Type,
-  alternatives: Logic.Xor(LoadsFork, Tinkering),
-  tinkering: Tinkering
-) -> LoadsFork -> Empty:
+def tinkering_excludes_loading(-LoadsFork: Type, -Tinkering: Type, alternatives: Logic.Xor(LoadsFork, Tinkering),
+  tinkering: Tinkering) -> LoadsFork -> Empty:
   match alternatives:
-    case Inl{(_, excludes_tinkering)}:
-      Empty.absurd(LoadsFork -> Empty, excludes_tinkering(tinkering))
-    case Inr{(_, excludes_loading)}:
-      excludes_loading
+    case Inl{(_, excludes_tinkering)}: Empty.absurd(LoadsFork -> Empty, excludes_tinkering(tinkering))
+    case Inr{(_, excludes_loading)}: excludes_loading
 
-def tinkering_never_justified(
-  -Iteration: Type,
-  -DwellState: Data,
-  -LoadsFork: Type,
-  -Tinkering: Type,
-  -Justified: Type,
-  dwell_of_iteration: Iteration -> DwellState,
-  loading_or_tinkering: DwellState -> Logic.Xor(LoadsFork, Tinkering),
-  no_loading_rules_out_justification: DwellState -> (LoadsFork -> Empty) -> Justified -> Empty,
-  iteration: Iteration,
-  tinkering: Tinkering
-) -> Justified -> Empty:
-  +dwell = dwell_of_iteration(iteration)
-  alternatives = loading_or_tinkering(dwell)
-  not_loading = tinkering_excludes_loading(LoadsFork, Tinkering, alternatives, tinkering)
-  no_loading_rules_out_justification(dwell, not_loading)
+def tinkering_never_justified(-Dwell: Data, -Holds: Premises.Term -> Type, premises: Premises.ForkLoading<Dwell, Holds>,
+  iteration: Holds(Premises.Iteration{}))
+  -> Holds(Premises.Tinkering{}) -> Holds(Premises.Justified{}) -> Empty:
+  match premises:
+    case Premises.ForkPremises{dwell_of, loading_or_tinkering, _, only_loading_justifies}:
+      +dwell: Dwell = dwell_of(iteration)
+      tinkering => only_loading_justifies(dwell,
+        tinkering_excludes_loading(Holds(Premises.LoadsFork{}), Holds(Premises.Tinkering{}), loading_or_tinkering(dwell), tinkering))

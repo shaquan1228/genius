@@ -6,11 +6,9 @@ import ./ooda/LAWS.bend as Laws
 import ./ooda/PROOF.bend as Proof
 
 def theorem(
-  +viable_approaches: Nat,
-  +uncertain: Bool,
-  +attempt: T.Attempt,
+  +step: T.Step,
   +history: T.History<T.TraceEvent>,
-  nontrivial: T.NonTrivial(viable_approaches, uncertain),
-  allowed: {Loop.observation_allows_act(viable_approaches, uncertain, attempt, history) == True{} : Bool}
-) -> Spec.ObservedFirst(attempt, history):
-  Laws.gns001_observation_precedence(viable_approaches, uncertain, attempt, history, nontrivial, allowed)
+  nontrivial: T.NonTrivialStep(step),
+  allowed: {Loop.observation_allows_act(step, history) == True{} : Bool}
+) -> Spec.ObservedFirst(step, history):
+  Laws.gns001_observation_precedence(step, history, nontrivial, allowed)

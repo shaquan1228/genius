@@ -2,29 +2,54 @@ import Base
 import ../types.bend as T
 import ./history.bend as History
 
-def file_reading(+commit: String, +path: String, +recorded_commit: String, +recorded_path: String,
-  +blob: Maybe<&2, String>) -> {
-    History.from_fact(T.CommittedFile{commit, path}, T.Reading{T.CommittedFile{recorded_commit, recorded_path}, blob}) ==
-    Bool.pick(T.Observation<T.CommittedFile{commit, path}>,
-      Bool.and(String.eq(commit, recorded_commit), String.eq(path, recorded_path)), T.Returned{blob}, T.NoResponse{})
-    : T.Observation<T.CommittedFile{commit, path}>}:
-  {==}
+# A reading answers a question only when every part of its source is the same.
+type FileSource is Data:
+  At{commit: String, path: String}
 
-def suite_reading(+run: String, +dir: String, +pattern: String, +recorded_run: String, +recorded_dir: String,
-  +recorded_pattern: String, +passed: Bool) -> {
-    History.from_fact(T.TestSuite{run, dir, pattern}, T.Reading{T.TestSuite{recorded_run, recorded_dir, recorded_pattern}, passed}) ==
-    Bool.pick(T.Observation<T.TestSuite{run, dir, pattern}>, Bool.and(String.eq(run, recorded_run),
-      Bool.and(String.eq(dir, recorded_dir), String.eq(pattern, recorded_pattern))), T.Returned{passed}, T.NoResponse{})
-    : T.Observation<T.TestSuite{run, dir, pattern}>}:
-  {==}
+type SuiteSource is Data:
+  Run{id: String, directory: String, pattern: String}
 
-def parser_reading(+version: String, +input: String, +recorded_version: String, +recorded_input: String,
-  +actual: T.ParseOutcome) -> {
-    History.from_fact(T.ParserCase{version, input}, T.Reading{T.ParserCase{recorded_version, recorded_input}, actual}) ==
-    Bool.pick(T.Observation<T.ParserCase{version, input}>, Bool.and(String.eq(version, recorded_version),
-      String.eq(input, recorded_input)), T.Returned{actual}, T.NoResponse{})
-    : T.Observation<T.ParserCase{version, input}>}:
-  {==}
+type CaseSource is Data:
+  Given{parser_version: String, input: String}
+
+def FileReading(asked: FileSource, recorded: FileSource, +blob: Maybe<&2, String>) -> Data:
+  match asked recorded:
+    case At{+commit, +path} At{+other_commit, +other_path}:
+      {History.from_fact(T.CommittedFile{commit, path}, T.Reading{T.CommittedFile{other_commit, other_path}, blob}) ==
+        Bool.pick(T.Observation<T.CommittedFile{commit, path}>,
+          Bool.and(String.eq(commit, other_commit), String.eq(path, other_path)),
+          T.Returned{blob}, T.NoResponse{})
+        : T.Observation<T.CommittedFile{commit, path}>}
+
+def file_reading(+asked: FileSource, +recorded: FileSource, +blob: Maybe<&2, String>) -> FileReading(asked, recorded, blob):
+  match asked recorded:
+    case At{+commit, +path} At{+other_commit, +other_path}: {==}
+
+def SuiteReading(asked: SuiteSource, recorded: SuiteSource, +passed: Bool) -> Data:
+  match asked recorded:
+    case Run{+id, +directory, +pattern} Run{+other_id, +other_directory, +other_pattern}:
+      {History.from_fact(T.TestSuite{id, directory, pattern}, T.Reading{T.TestSuite{other_id, other_directory, other_pattern}, passed}) ==
+        Bool.pick(T.Observation<T.TestSuite{id, directory, pattern}>,
+          Bool.and(String.eq(id, other_id), Bool.and(String.eq(directory, other_directory), String.eq(pattern, other_pattern))),
+          T.Returned{passed}, T.NoResponse{})
+        : T.Observation<T.TestSuite{id, directory, pattern}>}
+
+def suite_reading(+asked: SuiteSource, +recorded: SuiteSource, +passed: Bool) -> SuiteReading(asked, recorded, passed):
+  match asked recorded:
+    case Run{+id, +directory, +pattern} Run{+other_id, +other_directory, +other_pattern}: {==}
+
+def CaseReading(asked: CaseSource, recorded: CaseSource, +outcome: T.ParseOutcome) -> Data:
+  match asked recorded:
+    case Given{+parser_version, +input} Given{+other_parser_version, +other_input}:
+      {History.from_fact(T.ParserCase{parser_version, input}, T.Reading{T.ParserCase{other_parser_version, other_input}, outcome}) ==
+        Bool.pick(T.Observation<T.ParserCase{parser_version, input}>,
+          Bool.and(String.eq(parser_version, other_parser_version), String.eq(input, other_input)),
+          T.Returned{outcome}, T.NoResponse{})
+        : T.Observation<T.ParserCase{parser_version, input}>}
+
+def case_reading(+asked: CaseSource, +recorded: CaseSource, +outcome: T.ParseOutcome) -> CaseReading(asked, recorded, outcome):
+  match asked recorded:
+    case Given{+parser_version, +input} Given{+other_parser_version, +other_input}: {==}
 
 def DifferentKind(asked: T.Source, recorded: T.Source) -> Data:
   match asked recorded:

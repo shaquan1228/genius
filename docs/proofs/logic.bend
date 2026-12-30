@@ -34,3 +34,17 @@ def agreement_complete(-result: Bool, -Claim: Type, agreement: Agreement(result,
 
 def false_agrees_with_empty() -> Agreement(False{}, Empty):
   (false_is_not_true, impossible => Empty.absurd({False{} == True{} : Bool}, impossible))
+
+# Bend cannot match on a computed Bool in place, so pass it here with a goal for each answer.
+def by_cases(+flag: Bool, -Goal: Bool -> Type, yes: Goal(True{}), no: Goal(False{})) -> Goal(flag):
+  match flag:
+    case True{}: yes
+    case False{}: no
+
+def refute(-A: Type, -B: Type, no: (A -> Empty) & (B -> Empty), either: Or(A, B)) -> Empty:
+  match no either:
+    case (no_a, _) Inl{a}: no_a(a)
+    case (_, no_b) Inr{b}: no_b(b)
+
+def neither(-A: Type, -B: Type, no_a: A -> Empty, no_b: B -> Empty) -> Or(A, B) -> Empty:
+  either => refute(A, B, (no_a, no_b), either)
