@@ -2,7 +2,7 @@
 
 from secrets import token_hex
 
-from kernel import Task, Verification, Verifier
+from genius_bench import Task, Verification, Verifier
 from pydantic import InstanceOf, validate_call
 
 from evals.python import FROZEN, execution

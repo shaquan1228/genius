@@ -4,8 +4,8 @@ import hashlib
 from pathlib import Path
 from typing import Literal, NamedTuple
 
+from genius_bench import Criterion, Instruction, Reference, Rubric, Task
 from huggingface_hub import hf_hub_download
-from kernel import Criterion, Instruction, Reference, Rubric, Task
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from evals.python import Declaration

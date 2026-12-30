@@ -3,7 +3,16 @@
 import tomllib
 from pathlib import Path
 
-from kernel import Criterion, Instruction, Reference, Rubric, SourceFile, Task, TextRule, Verifier
+from genius_bench import (
+    Criterion,
+    Instruction,
+    Reference,
+    Rubric,
+    SourceFile,
+    Task,
+    TextRule,
+    Verifier,
+)
 from pydantic import BaseModel, ConfigDict
 
 from evals.python import Declaration
@@ -31,9 +40,7 @@ def checks(*, inputs: tuple[str, ...], program: str) -> Criterion:
 
 def repo(name: str) -> dict[str, str]:
     return {
-        path.name: path.read_text(encoding="utf-8")
-        for path in sorted((REPOS / name).iterdir())
-        if path.is_file()
+        path.name: path.read_text(encoding="utf-8") for path in sorted((REPOS / name).iterdir())
     }
 
 
@@ -56,6 +63,7 @@ class RepoCase(BaseModel):
     model_config = DATA
     id: str
     skill: str
+    accepted_skills: tuple[str, ...] = ()
     fixture: str
     scope: tuple[str, ...]
     prompt: str
@@ -68,10 +76,10 @@ class AnswerCase(BaseModel):
     model_config = DATA
     id: str
     skill: str
+    accepted_skills: tuple[str, ...] = ()
     prompt: str
     expected: dict[str, str | bool]
     reason: str
-    fixture: str | None = None
 
 
 class Cases(BaseModel):
@@ -116,7 +124,7 @@ def repo_task(case: RepoCase) -> Task:
 def answer_task(case: AnswerCase) -> Task:
     return Task(
         id=case.id,
-        fixture=_sources(repo(case.fixture)) if case.fixture else [],
+        fixture=[],
         instruction=Instruction(prompt=case.prompt),
         criterion=Criterion.Answer(
             rubric=Rubric(
@@ -135,4 +143,7 @@ def task(case: RepoCase | AnswerCase) -> Task:
 
 def load_cases(path: Path) -> tuple[Declaration, ...]:
     cases = Cases.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
-    return tuple(Declaration(skill=case.skill, task=task(case)) for case in cases.case)
+    return tuple(
+        Declaration(skill=case.skill, task=task(case), accepted_skills=case.accepted_skills)
+        for case in cases.case
+    )

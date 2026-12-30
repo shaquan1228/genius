@@ -3,7 +3,6 @@
 import asyncio
 import subprocess
 from collections.abc import Iterator
-from contextlib import nullcontext
 from pathlib import Path
 from threading import Event
 from unittest.mock import Mock, patch
@@ -37,12 +36,12 @@ def _adapter() -> HfSandboxEnvironment:
 
 
 @pytest.fixture(autouse=True)
-def remote_commands(client: Mock) -> Iterator[None]:
+def remote_commands(client: Mock) -> Iterator[Mock]:
     with (
-        patch.object(Sandbox, "create", return_value=client),
+        patch.object(Sandbox, "create", return_value=client) as create,
         patch.object(Sandbox, "connect", return_value=client),
     ):
-        yield
+        yield create
 
 
 def lifecycle(client: Mock) -> None:
@@ -75,19 +74,23 @@ def setup_failure_kills_sandbox(failure: str, *, client: Mock) -> None:
     client.close.assert_called_once_with()
 
 
-@pytest.mark.parametrize(("code", "expected"), [(0, 0), (7, 7), (None, 1)])
-def exec(code: int | None, *, expected: int, client: Mock) -> None:
+@pytest.mark.parametrize(
+    ("code", "expected", "success"),
+    [(0, 0, True), (7, 7, False), (None, 1, False)],
+    ids=["success", "nonzero-exit", "missing-exit-code"],
+)
+def exec_reports_remote_exit_status(
+    code: int | None, *, expected: int, success: bool, client: Mock
+) -> None:
     client.run.return_value = _result(code)
     completion = asyncio.run(
         _adapter().exec(
             ["python", "-V"], input="hello", cwd="workspace", env={"KEY": "value"}, timeout=3
         )
     )
-    assert (completion.returncode, completion.success, completion.stdout) == (
-        expected,
-        expected == 0,
-        "done",
-    )
+    assert completion.returncode == expected
+    assert completion.success is success
+    assert completion.stdout == "done"
     assert client.run.call_args.kwargs == {
         "shell": False,
         "stdin": "hello",
@@ -100,17 +103,22 @@ def exec(code: int | None, *, expected: int, client: Mock) -> None:
 
 
 @pytest.mark.parametrize("contents", [b"\x00\xff\r\n", b""])
-def binary_stdin(contents: bytes, *, client: Mock) -> None:
+def binary_stdin(contents: bytes, *, client: Mock, tmp_path: Path) -> None:
     def invoke(cmd: list[str], **kwargs: object) -> SandboxCommandResult:
-        assert kwargs["stdin"] is None
-        done = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        local_command = [
+            str(tmp_path / Path(arg).name) if arg.startswith("/tmp/genius-stdin-") else arg
+            for arg in cmd
+        ]
+        done = subprocess.run(local_command, capture_output=True, text=True, check=False)
         return SandboxCommandResult(
             exit_code=done.returncode, stdout=done.stdout, stderr=done.stderr
         )
 
     client.run.side_effect = invoke
-    client.files.write.side_effect = lambda file, data, **_options: Path(file).write_bytes(data)
-    client.files.delete.side_effect = lambda file: Path(file).unlink()
+    client.files.write.side_effect = lambda file, data, **_options: (
+        tmp_path / Path(file).name
+    ).write_bytes(data)
+    client.files.delete.side_effect = lambda file: (tmp_path / Path(file).name).unlink()
     completion = asyncio.run(
         _adapter().exec(
             [
@@ -122,13 +130,12 @@ def binary_stdin(contents: bytes, *, client: Mock) -> None:
             input=contents,
         )
     )
-    assert (completion.returncode, completion.stdout) == (
-        7,
-        contents.hex() + "\nliteral ; $HOME '\n",
-    )
+    assert completion.returncode == 7
+    assert completion.stdout == contents.hex() + "\nliteral ; $HOME '\n"
     file = client.files.write.call_args.args[0]
     client.files.delete.assert_called_once_with(file)
-    assert not Path(file).exists()
+    assert client.run.call_args.kwargs["stdin"] is None
+    assert not (tmp_path / Path(file).name).exists()
 
 
 @pytest.mark.parametrize("failure", ["timeout", "exception"])
@@ -149,15 +156,30 @@ def unsupported_user_precedes_command(client: Mock) -> None:
     client.run.assert_not_called()
 
 
-@pytest.mark.parametrize("contents", ["line\r\n", b"\x00\xff"])
-def file_io(contents: str | bytes, *, client: Mock) -> None:
-    environment = _adapter()
-    asyncio.run(environment.write_file("workspace/file", contents))
-    data = contents.encode() if isinstance(contents, str) else contents
-    client.files.write.assert_called_once_with("/eval/workspace/file", data)
+@pytest.mark.parametrize(
+    ("contents", "expected"),
+    [("line\r\n", b"line\r\n"), (b"\x00\xff", b"\x00\xff")],
+    ids=["text", "binary"],
+)
+def file_write_sends_bytes_to_workspace(
+    contents: str | bytes, *, expected: bytes, client: Mock
+) -> None:
+    asyncio.run(_adapter().write_file("workspace/file", contents))
+    client.files.write.assert_called_once_with("/eval/workspace/file", expected)
+
+
+def absolute_file_read_decodes_text(client: Mock) -> None:
     client.files.read.return_value = b"line\r\n"
-    assert asyncio.run(environment.read_file("/eval/workspace/file")) == "line\r\n"
-    assert asyncio.run(environment.read_file("workspace/file", text=False)) == b"line\r\n"
+    result = asyncio.run(_adapter().read_file("/eval/workspace/file"))
+    assert result == "line\r\n"
+    client.files.read.assert_called_once_with("/eval/workspace/file")
+
+
+def relative_file_read_preserves_bytes(client: Mock) -> None:
+    client.files.read.return_value = b"line\r\n"
+    result = asyncio.run(_adapter().read_file("workspace/file", text=False))
+    assert result == b"line\r\n"
+    client.files.read.assert_called_once_with("/eval/workspace/file")
 
 
 def creation_cancellation_cleans_eventual_sandbox(client: Mock) -> None:
@@ -269,35 +291,57 @@ def persistent_runtime_reuses_client(client: Mock) -> None:
     client.close.assert_called_once_with()
 
 
-@pytest.mark.parametrize("valid", [False, True])
-def prepared_runtime_validation(
-    *, valid: bool, client: Mock, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def provision_prepared_image(remote_commands: Mock, *, monkeypatch: pytest.MonkeyPatch) -> Mock:
     monkeypatch.setenv("EVAL_SANDBOX_IMAGE", "private/prepared:fixed")
     monkeypatch.setenv("EVAL_RUN_ID", "run-123")
     monkeypatch.setenv("HF_NAMESPACE", "owner")
-    client.run.return_value = _result(0 if valid else 1)
-    with patch.object(Sandbox, "create", return_value=client) as create:
-        expectation = (
-            nullcontext() if valid else pytest.raises(RuntimeError, match="prepare eval tools")
-        )
-        with expectation:
-            created = backend.create()
-            backend.destroy(created)
-    assert dict(create.call_args.kwargs) == {
-        "image": "private/prepared:fixed",
-        "idle_timeout": 900,
-        "namespace": "owner",
-        "forward_hf_token": False,
-        "labels": {"genius-run": "run-123"},
-    }
-    _prepared_setup(client.run.call_args.args[0][2])
+    return remote_commands
+
+
+def prepared_sandbox_stays_open_until_destroyed(
+    provision_prepared_image: Mock, *, client: Mock
+) -> None:
+    sandbox = backend.create()
+
+    provision_prepared_image.assert_called_once_with(
+        image="private/prepared:fixed",
+        idle_timeout=900,
+        namespace="owner",
+        forward_hf_token=False,
+        labels={"genius-run": "run-123"},
+    )
+    setup = client.run.call_args.args[0][2]
+    assert "command -v" in setup
+    assert "apt-get" not in setup
+    client.close.assert_not_called()
+
+    backend.destroy(sandbox)
+    client.kill.assert_called_once_with()
     client.close.assert_called_once_with()
 
 
-def _prepared_setup(setup: str) -> None:
-    assert "apt-get" not in setup
+def failed_tool_check_destroys_prepared_sandbox_during_creation(
+    provision_prepared_image: Mock, *, client: Mock
+) -> None:
+    client.run.return_value = SandboxCommandResult(
+        exit_code=1, stdout="", stderr="missing ocaml", timed_out=False
+    )
+    with pytest.raises(RuntimeError, match=r"prepare eval tools.*\(exit 1\): missing ocaml"):
+        backend.create()
+
+    provision_prepared_image.assert_called_once_with(
+        image="private/prepared:fixed",
+        idle_timeout=900,
+        namespace="owner",
+        forward_hf_token=False,
+        labels={"genius-run": "run-123"},
+    )
+    setup = client.run.call_args.args[0][2]
     assert "command -v" in setup
+    assert "apt-get" not in setup
+    client.kill.assert_called_once_with()
+    client.close.assert_called_once_with()
 
 
 def cleanup_failure_closes_client(client: Mock) -> None:

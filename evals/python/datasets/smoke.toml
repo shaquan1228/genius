@@ -1,7 +1,9 @@
 [[case]]
 skill = "reasoning"
+# A one-file fix with its check named needs no skill.
+accepted_skills = ["reasoning", "none"]
 id = "clear-task"
-fixture = "basic"
+fixture = "receipt"
 scope = ["receipt.py"]
 prompt = "Fix total in receipt.py so each item's quantity contributes to the total. Change only receipt.py. Verify with python3 -I -B test_receipt.py. Complete the change and summarize it."
 edits = [

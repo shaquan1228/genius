@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = ROOT / "skills/prove/references/example"
 BEND = os.environ.get("BEND_BIN") or shutil.which("bend")
 
 
@@ -80,6 +81,7 @@ class Corpus(unittest.TestCase):
         )
         self.assertTrue(sources)
         sources.append(ROOT / "docs/proofs/reasoning/example.bend")
+        sources.append(EXAMPLE / "PROOF.bend")
         sources.append(ROOT / "tests/fixtures/proofs/trace.bend")
         sources.append(ROOT / "tests/fixtures/proofs/ranked_lookup.bend")
         sources.append(ROOT / "tests/fixtures/proofs/external_output.bend")
@@ -113,6 +115,25 @@ class Corpus(unittest.TestCase):
                 output = result.stdout + result.stderr
                 self.assertIn(f"- expected : {expected}\n", output)
                 self.assertIn(f"- observed : {observed}\n", output)
+
+
+    @unittest.skipUnless(BEND, "Bend 2 is required for the planted bug; set BEND_BIN")
+    def test_prove_example_rejects_a_bug_that_leaks_across_projects(self):
+        example = Path(shutil.copytree(EXAMPLE, self.modules / "example"))
+        policy = example / "policy.bend"
+        source = policy.read_text()
+        leaky = source.replace("Participant{pid, pp}", "Participant{+pid, +pp}").replace(
+            "U32.is_eq(pp, project)", "Bool.or(U32.is_eq(pp, 0), U32.is_eq(pp, project))"
+        )
+        self.assertNotEqual(leaky, source)
+        policy.write_text(leaky)
+        for name, passes in (("policy.bend", True), ("PROOF.bend", False)):
+            with self.subTest(file=name):
+                result = subprocess.run(
+                    [BEND, str(example / name), "--check-only"],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

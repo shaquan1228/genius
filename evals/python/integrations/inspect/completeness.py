@@ -3,10 +3,10 @@
 from collections import Counter
 from collections.abc import Sequence
 
+from genius_bench import REQUIRED_SCORES
 from inspect_ai import Task as InspectTask
 from inspect_ai.log import EvalLog, EvalSample
 from inspect_ai.scorer import CORRECT, INCORRECT
-from kernel import REQUIRED_SCORES
 
 from evals.python.evaluation import EvaluationSettings
 

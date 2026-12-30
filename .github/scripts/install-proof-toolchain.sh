@@ -69,7 +69,7 @@ main() {
   STAGING_DIR=$(mktemp -d "$parent/.proof-toolchain.XXXXXXXX")
   mkdir "$STAGING_DIR/install"
 
-  bash "$(dirname -- "$0")/../../evals/docker/install-bend.sh" "$STAGING_DIR/install"
+  bash "$(dirname -- "$0")/install-bend.sh" "$STAGING_DIR/install"
   download \
     "https://github.com/leanprover/lean4/releases/download/v$LEAN_VERSION/lean-$LEAN_VERSION-linux.tar.zst" \
     "$LEAN_SHA256" "$STAGING_DIR/lean.tar.zst"

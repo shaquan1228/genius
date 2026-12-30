@@ -3,7 +3,7 @@
 Evaluate instruction variants with [Inspect AI](https://inspect.aisi.org.uk/)
 and [Inspect SWE](https://meridianlabs-ai.github.io/inspect_swe/).
 The bundled smoke suite covers structured answers and repository edits.
-HumanEval+ and PokerBench are downloaded on demand from pinned sources.
+HumanEval+, PokerBench, and SWE-Lancer Manager are downloaded on demand from pinned sources.
 Use `uv run --project evals python -m evals.python.integrations.hugging_face.compare --help`
 to compare variants or reuse saved runs.
 
@@ -25,7 +25,7 @@ The `benchmark` PR label launches independent HF jobs and reports accuracy and m
 | `python/tests/` | Python tests and their `conftest.py` collection hook |
 
 The Genius Bench kernel owns task validation and grading. The Python package is
-installed as `genius-bench-kernel` and imported as `kernel`.
+installed as `genius-bench-kernel` and imported as `genius_bench`.
 [Genius Bench](https://github.com/shaquan1228/genius-bench)
 
 ## Check the harness offline
@@ -91,7 +91,7 @@ private `genius-eval-results` bucket in your HF namespace. Commit changes before
 | Setting | Usage |
 | --- | --- |
 | `EVAL_MODEL` | `openai/...`, `anthropic/...`, or `hf-inference-providers/...` |
-| `EVAL_DATASET` | `smoke` (default), `humanevalplus`, `pokerbench`, or `reasoning` |
+| `EVAL_DATASET` | `smoke` (default), `humanevalplus`, `pokerbench`, or `swe_lancer_manager` |
 | `EVAL_LIMIT` | Maximum cases per profile; omit for the full dataset |
 | `EVAL_SAMPLE_IDS` | JSON list of unique case IDs; use instead of `EVAL_LIMIT` |
 | `EVAL_EPOCHS` | Repeats per case; the hosted launcher defaults to `1` |
@@ -111,25 +111,28 @@ Delivery diagnostics currently support reasoning cases.
 Inspect logs retain scores, verifier evidence, crashes, and cutoffs. Parent logs
 include sample lifecycle events and a final completeness report.
 
-### Run the Markdown and Bend comparison
+An answer case is graded on the JSON object that ends the reply, so leaked reasoning does
+not hide the answer. The `only_json` metric reports whether the reply was only JSON.
 
-From the reasoning integration branch, this dispatch runs all ten cases once per
-variant, with two concurrent samples per job. The model cost threshold is $0.25
-per sample. Both variants use the same checkout and provider.
+## Grade routing
+
+The `genius` profile names the skill to apply, so it measures how well the agent follows
+a skill, not whether the agent picks it. The `routing` profile has no preamble.
+It installs `skills/` and `docs/` where the agent discovers skills on its own:
+`workspace/.claude` for Claude Code and `$CODEX_HOME` for Codex.
+Each skill's relative links still resolve.
+
+Every profile has a second scorer, `route`, beside `evaluation`. It takes the first skill
+the agent loaded, from a `Skill` tool call or a read of a `skills/<name>/SKILL.md` path.
+The expected answer is the case's `skill`. To accept other choices, set `accepted_skills`;
+`none` accepts loading no skill. Comparison reports show the result as `route.skill`.
 
 ```sh
-gh workflow run hf-evals.yml --ref spike/bend-reasoning-integration \
-  -f dataset=reasoning -F comparison_request=@evals/comparisons/reasoning.json \
-  -f model=hf-inference-providers/moonshotai/Kimi-K2.7-Code:coreweave \
-  -f 'model_cost={"input":0.6,"output":3,"input_cache_write":0.6,"input_cache_read":0.12}' \
-  -f epochs=1 -f max_samples=2 -f cost_limit=0.25
+export EVAL_VARIANT='{"name":"routing","preamble":"","placement":"discoverable"}'
+evals/bin/huggingface-run
 ```
 
-Check the provider's current prices before dispatch. For a repository default,
-configure `EVAL_MODEL` and `EVAL_MODEL_COST` together. The
-`benchmark-comparison` workflow artifact contains the native logs and
-`summary.md`. A saved variant with missing cases needs a fresh job. Omit its
-`result_ref` to launch it again.
+Locally, run the `routing` Inspect task in `python/integrations/inspect/tasks.py`.
 
 ## Use from Python
 
@@ -154,7 +157,7 @@ For example, this answer case earns correctness for an integer answer of 42
 and fails scope if the candidate edits a file.
 
 ```python
-from kernel import Criterion, Instruction, Outcome, Reference, Rubric, Task, Verification
+from genius_bench import Criterion, Instruction, Outcome, Reference, Rubric, Task, Verification
 
 task = Task(
     id="multiply",

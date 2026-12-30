@@ -24,7 +24,9 @@ def _payload() -> driver.Payload:
     return {"manifest": cast(driver.Manifest, benchmark_info()), "record": _record()}
 
 
-@pytest.mark.parametrize("memory_limit", [None, "1"])
+@pytest.mark.parametrize(
+    "memory_limit", [None, "1"], ids=["default-memory-setting", "explicit-memory-setting"]
+)
 @pytest.mark.parametrize(
     ("source", "status"),
     [
@@ -35,8 +37,11 @@ def _payload() -> driver.Payload:
         ("not valid python!", "invalid_submission"),
         ("import os\nos._exit(0)\ndef identity(x):\n    return x\n", "timed_out"),
     ],
+    ids=["correct-answer", "wrong-answer", "infinite-loop", "syntax-error", "early-exit"],
 )
-def official_checker(*, tmp_path: Path, source: str, status: str, memory_limit: str | None) -> None:
+def checker_reports_submission_status(
+    *, tmp_path: Path, source: str, status: str, memory_limit: str | None
+) -> None:
     (tmp_path / "solution.py").write_text(source)
     environment = {
         **os.environ,
@@ -66,14 +71,26 @@ def official_checker(*, tmp_path: Path, source: str, status: str, memory_limit: 
     assert evidence["metadata"]["dataset"]["sha256"] == benchmark_info()["sha256"]
 
 
-def installed_revision() -> None:
+@pytest.mark.parametrize(
+    ("direct_url", "revision", "expected"),
+    [
+        ('{"vcs_info":{"commit_id":"abc"}}', "abc", True),
+        ('{"vcs_info":{"commit_id":"abc"}}', "other", False),
+        (None, "abc", False),
+    ],
+    ids=["matching-revision", "different-revision", "missing-metadata"],
+)
+def installed_checks_distribution_revision(
+    direct_url: str | None, *, revision: str, expected: bool
+) -> None:
     distribution = Mock()
-    distribution.read_text.return_value = '{"vcs_info":{"commit_id":"abc"}}'
+    distribution.read_text.return_value = direct_url
     with patch("importlib.metadata.distribution", return_value=distribution):
-        assert driver.installed("abc")
-        assert not driver.installed("other")
-        distribution.read_text.return_value = None
-        assert not driver.installed("abc")
+        installed = driver.installed(revision)
+    assert installed is expected
+
+
+def missing_distribution_is_not_installed() -> None:
     with patch("importlib.metadata.distribution", side_effect=PackageNotFoundError):
         assert not driver.installed("abc")
 
@@ -94,6 +111,10 @@ def dependency_bootstrap_uses_private_target() -> None:
         "psutil==7.2.2",
     ]
     assert "--no-deps" in command
+
+
+def installed_dependencies_skip_bootstrap() -> None:
+    manifest = _payload()["manifest"]
     with (
         patch.object(driver, "installed", return_value=True),
         patch.object(subprocess, "run") as install,
@@ -151,7 +172,8 @@ def encoding_error_invalid_submission() -> None:
     data = _payload()
     with patch.object(Path, "read_text", side_effect=UnicodeError("encoding")):
         evidence = driver.evaluate(data)
-    assert (evidence["status"], evidence["detail"]) == ("invalid_submission", "encoding")
+    assert evidence["status"] == "invalid_submission"
+    assert evidence["detail"] == "encoding"
 
 
 def phase_exception_retains_provenance() -> None:
@@ -190,14 +212,19 @@ def evaluate_preserves_upstream_evidence(
     (tmp_path / "solution.py").write_text("def identity(x):\n    return x\n")
     evidence = driver.evaluate(_payload())
     assert evidence["status"] == "passed", evidence["detail"]
-    assert evidence["metadata"]["dataset"] == benchmark_info()
-    assert evidence["metadata"]["task_id"] == "HumanEval/0"
-    assert (
-        json.loads(evidence["detail"])
-        == evidence["metadata"]["phases"]
-        == {"base": "pass", "plus": "pass"}
-    )
-    _assert_runtime_evidence(evidence["metadata"])
+    metadata = evidence["metadata"]
+    assert json.loads(evidence["detail"]) == metadata["phases"] == {"base": "pass", "plus": "pass"}
+    expected_runtime = {
+        name: importlib.metadata.version(name) for name in ("evalplus", "numpy", "psutil")
+    }
+    expected = {
+        "dataset": benchmark_info(),
+        "task_id": "HumanEval/0",
+        "test_counts": {"base": 1, "plus": 1},
+        "python_version": sys.version,
+        "runtime": expected_runtime,
+    }
+    assert {key: metadata[key] for key in expected} == expected
 
 
 def syntax_error_retains_provenance(*, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -209,14 +236,6 @@ def syntax_error_retains_provenance(*, tmp_path: Path, monkeypatch: pytest.Monke
     assert evidence["metadata"] == {
         "dataset": benchmark_info(),
         "task_id": "HumanEval/0",
-    }
-
-
-def _assert_runtime_evidence(metadata: dict[str, object]) -> None:
-    assert metadata["test_counts"] == {"base": 1, "plus": 1}
-    assert metadata["python_version"] == sys.version
-    assert metadata["runtime"] == {
-        name: importlib.metadata.version(name) for name in ("evalplus", "numpy", "psutil")
     }
 
 
@@ -296,7 +315,5 @@ def expanded_inputs_can_fail_after_base_passes(
         f"def identity(x):\n    return x if x > {2**200} else 0\n"
     )
     evidence = driver.evaluate(_payload())
-    assert (evidence["status"], evidence["metadata"]["phases"]) == (
-        "failed",
-        {"base": "pass", "plus": "fail"},
-    )
+    assert evidence["status"] == "failed"
+    assert evidence["metadata"]["phases"] == {"base": "pass", "plus": "fail"}

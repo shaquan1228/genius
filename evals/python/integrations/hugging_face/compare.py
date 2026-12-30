@@ -1,12 +1,9 @@
 """Compare named variants using evidence acquired through Hugging Face."""
 
 import argparse
-import json
 import os
 from pathlib import Path
 from uuid import uuid4
-
-from pydantic import JsonValue, TypeAdapter
 
 from evals.python import comparison
 from evals.python.comparison import ComparisonRequest, VariantRequest
@@ -15,21 +12,13 @@ from evals.python.integrations.hugging_face import dispatch
 from evals.python.integrations.hugging_face.job import configuration
 
 
-def workflow_request(raw: str, *, comparison_id: str) -> ComparisonRequest:
-    fields = TypeAdapter(dict[str, JsonValue]).validate_json(raw)
-    fields.setdefault("comparison_id", comparison_id)
-    shared = fields.get("shared")
-    if "shared" not in fields:
-        fields["shared"] = configuration(os.environ).model_dump(mode="json")
-    elif isinstance(shared, dict) and shared.get("sandbox_image", "") == "":
-        shared["sandbox_image"] = os.environ.get("EVAL_SANDBOX_IMAGE", "")
-    return ComparisonRequest.model_validate_json(json.dumps(fields))
-
-
 def request_from_environment() -> ComparisonRequest:
-    comparison_id = os.environ.get("COMPARISON_ID", f"comparison-{uuid4().hex}")
-    if raw := os.environ.get("COMPARISON_REQUEST"):
-        return workflow_request(raw, comparison_id=comparison_id)
+    if os.environ.get("COMPARISON_REQUEST"):
+        request = ComparisonRequest.model_validate_json(os.environ["COMPARISON_REQUEST"])
+        image = request.shared.sandbox_image or os.environ.get("EVAL_SANDBOX_IMAGE", "")
+        return request.model_copy(
+            update={"shared": request.shared.model_copy(update={"sandbox_image": image})}
+        )
     variants = tuple(
         VariantRequest(
             variant=VariantSettings(
@@ -40,7 +29,7 @@ def request_from_environment() -> ComparisonRequest:
         for role in ("control", "treatment")
     )
     return ComparisonRequest(
-        comparison_id=comparison_id,
+        comparison_id=os.environ.get("COMPARISON_ID", f"comparison-{uuid4().hex}"),
         shared=configuration(os.environ),
         variants=variants,
         baseline="control",
