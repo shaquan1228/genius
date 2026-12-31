@@ -125,7 +125,7 @@ class ProveIt(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("stopped by other", result.stdout)
 
-    def test_overlapping_settlements_cannot_exchange_proofs(self):
+    def overlap(self, *, terminate_parent):
         self.assertEqual(self.predict().returncode, 0)
         self.write("wrong", "total: 40\n")
         commands = self.work / "pause"
@@ -147,14 +147,85 @@ class ProveIt(unittest.TestCase):
                     self.assertIsNone(first.poll())
                     self.assertLess(time.monotonic(), deadline)
                     time.sleep(0.02)
+                if terminate_parent:
+                    first.terminate()
+                    first.wait(timeout=10)
                 overlapping = self.settle()
             finally:
                 output, errors = first.communicate("resume\n", timeout=60)
-        self.assertEqual(first.returncode, 1, output + errors)
+        return first.returncode, output, errors, overlapping
+
+    def test_overlapping_settlements_cannot_exchange_proofs(self):
+        status, output, errors, overlapping = self.overlap(terminate_parent=False)
+        self.assertEqual(status, 1, output + errors)
         self.assertIn("NOT PROVED", output)
         self.assertEqual(overlapping.returncode, 2)
         self.assertIn("busy", overlapping.stderr)
         self.assertEqual(self.settle().returncode, 0)
+
+    def test_cancelled_parent_does_not_unlock_a_running_settlement(self):
+        status, output, errors, overlapping = self.overlap(terminate_parent=True)
+        self.assertNotEqual(status, 0, output + errors)
+        self.assertNotIn("PROVED: the promises", output)
+        self.assertEqual(overlapping.returncode, 2)
+        self.assertIn("busy", overlapping.stderr)
+        self.assertEqual(self.settle().returncode, 0)
+
+    def test_a_nested_link_cannot_make_the_verdict_depend_on_the_answer_log(self):
+        body = 'if test -d "$1" && test ! -e "$1/item"; then echo true; else echo false; fi'
+        self.assertEqual(self.predict(body).returncode, 0)
+        (self.work / "project").mkdir()
+        (self.work / "project/item").symlink_to("../proof/answers")
+        result = self.settle("project")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("link", result.stdout)
+        self.assertFalse((self.work / "proof/answers").exists())
+
+    def test_a_link_inside_the_delivery_can_reference_another_delivered_file(self):
+        self.assertEqual(self.predict('test -f "$1/item" && echo true || echo false').returncode, 0)
+        (self.work / "project").mkdir()
+        self.write("project/data", "value")
+        (self.work / "project/item").symlink_to("data")
+        self.assertEqual(self.settle("project").returncode, 0)
+
+    def test_a_trailing_slash_does_not_discard_a_rejection_for_a_directory_link(self):
+        self.assertEqual(self.predict('test -d "$1" && test -e again && echo true || echo false').returncode, 0)
+        (self.work / "project").mkdir()
+        (self.work / "link").symlink_to("project", target_is_directory=True)
+        self.assert_refused(self.settle("link"))
+        self.write("again", "")
+        self.assert_refused(self.settle("link/."))
+
+    def test_permission_only_counterexamples_keep_their_mode(self):
+        self.write("near-miss", "total: 60\n").chmod(0o644)
+        (self.work / "deliverable").chmod(0o600)
+        check = """python3 -c 'import os,sys; print(str(os.stat(sys.argv[1]).st_mode & 0o777 == 0o600).lower())' "$1" """
+        self.assertEqual(self.predict(check).returncode, 0)
+        self.assertEqual(self.kept.joinpath("counterexample").stat().st_mode & 0o777, 0o644)
+        self.assertEqual(self.settle().returncode, 0)
+
+    def test_a_change_to_group_execute_permission_invalidates_the_handoff(self):
+        (self.work / "deliverable").chmod(0o755)
+        body = TOTALS_60 + '\nif test "$1" = proof/promises/total/counterexample; then chmod 700 deliverable; fi'
+        self.assertEqual(self.predict(body).returncode, 0)
+        result = self.settle()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("deliverable changed", result.stdout)
+
+    def test_a_link_created_during_a_check_cannot_redirect_the_generated_proof(self):
+        body = TOTALS_60 + '\nif test "$1" = deliverable; then ln -s ../deliverable proof/proof.bend; fi'
+        self.assertEqual(self.predict(body).returncode, 0)
+        self.assertEqual(self.settle().returncode, 2)
+        self.assertEqual((self.work / "deliverable").read_text(), "total: 60\n")
+
+    def test_an_incomplete_last_promise_cannot_be_silently_dropped(self):
+        self.predict_two_checks()
+        registry = self.work / "proof/promised"
+        registry.write_bytes(registry.read_bytes()[:-1])
+        result = self.settle()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("promised", result.stderr)
+        self.assertFalse((self.work / "proof/answers").exists())
 
     def test_nested_proof_folder_is_refused_before_any_log_write(self):
         self.assertEqual(self.predict("test -d \"$1\" && echo true || echo false").returncode, 0)
@@ -187,6 +258,49 @@ class ProveIt(unittest.TestCase):
     def test_a_trailing_blank_line_is_not_a_rejection(self):
         result = self.predict(r"printf 'false\n\n'")
         self.assertEqual(result.returncode, 2)
+
+    def test_a_retargeted_alias_cannot_switch_between_delivered_files(self):
+        (self.work / "project").mkdir()
+        self.write("project/a", "good\n")
+        self.write("project/b", "wrong\n")
+        (self.work / "alias").symlink_to("project/a")
+        (self.work / "project/item").symlink_to("../alias")
+        body = (
+            'test -d "$1" && grep -qx good "$1/item" && echo true || echo false\n'
+            'if test "$1" = proof/promises/total/counterexample; then ln -sf project/b alias; fi'
+        )
+        self.assertEqual(self.predict(body).returncode, 0)
+        result = self.settle("project")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("deliverable changed", result.stdout)
+
+    def test_v2_rejection_recorded_with_a_trailing_slash_still_counts(self):
+        self.assertEqual(self.predict('test -d "$1" && echo true || echo false').returncode, 0)
+        (self.work / "project").mkdir()
+        (self.work / "link").symlink_to("project", target_is_directory=True)
+        question = "total v2-d-093fd7c1952ce3237caa3da7153d939e33dbf239"
+        self.write("proof/promised", question + " v2-f-0f523443b7588a899b5f81892b7dffd6c03a2f1b\n")
+        self.assertEqual(self.settle("link/").returncode, 0)
+        self.write("proof/answers", question + " v2-d-e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 False\n")
+        self.assert_refused(self.settle("link/"))
+
+    def test_v2_rejections_still_count_after_the_mode_format_change(self):
+        self.assertEqual(self.predict().returncode, 0)
+        question = "total v2-d-d6a2103e5af48cfd942ffe3c34b85b3c8d16771d"
+        self.write("proof/promised", question + " v2-f-0f523443b7588a899b5f81892b7dffd6c03a2f1b\n")
+        self.assertEqual(self.settle().returncode, 0)
+        rejected = question + " v2-f-81c16c0baf1968ec82c14e69a6d737a2329a081e False\n"
+        self.write("proof/answers", rejected)
+        self.assert_refused(self.settle())
+        self.assertTrue((self.work / "proof/answers").read_text().startswith(rejected))
+
+    def test_an_incomplete_answer_log_is_preserved_for_recovery(self):
+        self.assertEqual(self.predict().returncode, 0)
+        history = self.write("proof/answers", "total interrupted")
+        result = self.settle()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("answers", result.stderr)
+        self.assertEqual(history.read_text(), "total interrupted")
 
     def test_old_promises_still_detect_execute_permission_changes_during_settlement(self):
         body = (
