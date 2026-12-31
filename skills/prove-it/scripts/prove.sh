@@ -15,31 +15,95 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
 
 fail() { echo "prove: $*" >&2; exit 2; }
 
-# One short id for the contents of a file or folder.
-digest() {
-  local file hash
-  if [[ -d $1 ]]; then
-    (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' file; do
-      [[ $file != *$'\n'* ]] || fail "cannot hash a filename containing a newline"
-      hash=$(git hash-object --no-filters "$file") || exit 1
-      printf '%s %s\n' "$hash" "$file"
-    done) | git hash-object --stdin
+# Existing folders must still compare against their original, content-only IDs.
+identity_format() {
+  local first
+  if [[ -s $1/promised ]]; then
+    read -r first < "$1/promised" || fail "cannot read $1/promised"
+    if [[ $first != *" v2-"* ]]; then
+      echo legacy
+      return
+    fi
+  fi
+  echo v2
+}
+
+file_id() {
+  local file=$1 hash
+  hash=$(git hash-object --no-filters -- "$file") || return 1
+  if [[ $format == legacy ]]; then
+    echo "$hash"
+  elif [[ -x $file ]]; then
+    echo "v2-x-$hash"
   else
-    git hash-object --no-filters -- "$1"
+    echo "v2-f-$hash"
   fi
 }
 
-append_record() {
-  local log=$1 promise=$2 artifact=$3 result=${4:-} asked contents
+link_id() {
+  readlink "$1" | git hash-object --stdin
+}
+
+tree_entries() {
+  local file hash
+  find . -mindepth 1 -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' file; do
+    [[ $file != *$'\n'* ]] || fail "cannot hash a filename containing a newline"
+    if [[ -L $file ]]; then
+      [[ $format == legacy ]] && continue
+      hash=$(link_id "$file") || exit 1
+      hash="v2-link-$hash"
+    elif [[ -d $file ]]; then
+      [[ $format == legacy ]] && continue
+      hash=v2-directory
+    elif [[ -f $file ]]; then
+      hash=$(file_id "$file") || exit 1
+    else
+      fail "cannot hash special file $file"
+    fi
+    printf '%s %s\n' "$hash" "$file"
+  done
+}
+
+digest() {
+  local hash link
+  if [[ -d $1 ]]; then
+    hash=$(CDPATH='' cd -P -- "$1" && tree_entries | git hash-object --stdin) || return 1
+    [[ $format == legacy ]] || hash="v2-d-$hash"
+  elif [[ -f $1 ]]; then
+    hash=$(file_id "$1") || return 1
+  else
+    return 1
+  fi
+  if [[ $format != legacy && -L $1 ]]; then
+    link=$(link_id "$1") || return 1
+    hash="v2-link-$link-$hash"
+  fi
+  echo "$hash"
+}
+
+record_key() {
+  local promise=$1 artifact=$2 asked contents
   asked=$(digest "$promise/asked") || fail "cannot hash $promise/asked"
   contents=$(digest "$artifact") || fail "cannot hash $artifact"
-  printf '%s %s %s%s\n' "${promise##*/}" "$asked" "$contents" "${result:+ $result}" | tee -a "$log" ||
+  printf '%s %s %s\n' "${promise##*/}" "$asked" "$contents"
+}
+
+append_record() {
+  local log=$1 key=$2 result=${3:-}
+  printf '%s%s\n' "$key" "${result:+ $result}" | tee -a "$log" ||
     fail "cannot append to $log"
 }
 
 answer() {
   local output
-  output=$("$1" "$2") || output+=$'\ncrashed'
+  # Keep the promise stream private. Bash strips NULs and trailing newlines
+  # in command substitution, so escape NULs and preserve the last line.
+  if output=$("$1" "$2" 3<&- | LC_ALL=C tr '\000' '?' && printf .); then
+    output=${output%.}
+    output=${output%$'\n'}
+  else
+    output+=$'\ncrashed'
+  fi
   printf '%s\n' "$output" >&2
   case ${output##*$'\n'} in true) echo True ;; false) echo False ;; *) echo None ;; esac
 }
@@ -70,7 +134,9 @@ predict() {
   printf '%s\n' "$sentence" > "$promise/asked/sentence"
   cp "$check" "$promise/asked/check"
   cp -R "$counterexample" "$promise/counterexample"
-  append_record "$folder/promised" "$promise" "$promise/counterexample" > /dev/null
+  local key
+  key=$(record_key "$promise" "$promise/counterexample") || return $?
+  append_record "$folder/promised" "$key" > /dev/null
   echo "promised: $sentence"
 }
 
@@ -136,13 +202,16 @@ prepare_imports() (
 
 # Bend sees every answer so far, each under the ids of what actually ran. LAWS.bend says what counts.
 settle() {
-  [[ $# -eq 2 ]] || fail "settle needs FOLDER DELIVERABLE"
   local folder=$1 deliverable=$2
-  [[ -e $deliverable ]] || fail "DELIVERABLE does not exist: $deliverable"
   command -v bend > /dev/null || fail "bend is not installed, so nothing was proved"
   local delivered promises="" broken="" name asked near_miss artifact result expected
-  local promise record current="" answers
-  delivered=$(digest "$deliverable") || fail "cannot hash $deliverable"
+  local promise record current="" answers before after initial key
+  # Live checks always include modes, even for folders with older evidence.
+  initial=$(format=v2 digest "$deliverable") || fail "cannot hash $deliverable"
+  delivered=$initial
+  if [[ $format == legacy ]]; then
+    delivered=$(digest "$deliverable") || fail "cannot hash $deliverable"
+  fi
   [[ -s $folder/promised ]] || fail "nothing was promised in $folder"
   [[ -s $folder/request ]] || fail "say what became of each part of the request with cover first"
   prepare_imports "$folder/genius" || return $?
@@ -152,9 +221,16 @@ settle() {
     echo "$name: $(cat "$promise/asked/sentence")"
     expected=True
     for artifact in "$deliverable" "$promise/counterexample"; do
+      before=$(format=v2 record_key "$promise" "$artifact") || return $?
       result=$(answer "$promise/asked/check" "$artifact")
+      after=$(format=v2 record_key "$promise" "$artifact") || return $?
+      [[ $before == "$after" ]] || fail "$artifact or its check changed during observation"
       if [[ $result != None ]]; then
-        record=$(append_record "$folder/answers" "$promise" "$artifact" "$result") || return $?
+        key=$before
+        if [[ $format == legacy ]]; then
+          key=$(record_key "$promise" "$artifact") || return $?
+        fi
+        record=$(append_record "$folder/answers" "$key" "$result") || return $?
         current+="$record"$'\n'
       fi
       echo "  $result for $artifact"
@@ -191,6 +267,8 @@ BEND
   local verdict=()
   command -v lean > /dev/null && verdict=(--verdict)
   if BEND_NO_TELEMETRY=1 bend "$folder/proof.bend" ${verdict[@]+"${verdict[@]}"} > "$folder/bend.log" 2>&1; then
+    after=$(format=v2 digest "$deliverable") || fail "cannot hash $deliverable"
+    [[ $after == "$initial" ]] || fail "deliverable changed during settlement: $deliverable"
     echo "PROVED: the promises above hold for $deliverable. Nothing else in it was checked."
     [[ $missing -eq 0 ]] || echo "BUT NOT EVERYTHING ASKED FOR: $missing part(s) of the request are impossible or left out, listed above."
   else
@@ -199,9 +277,52 @@ BEND
   fi
 }
 
+require_private_outputs() (
+  local output shared
+  CDPATH='' cd -P -- "$1" || fail "cannot enter $1"
+  for output in attempts.log answers proof.bend bend.log promised request fakes; do
+    [[ ! -L $output ]] || fail "refusing linked proof file: $1/$output"
+    if [[ -f $output ]]; then
+      shared=$(find "$output" -links +1 -print) || fail "cannot inspect $1/$output"
+      [[ -z $shared ]] || fail "refusing linked proof file: $1/$output"
+    fi
+  done
+)
+
+require_separate_paths() {
+  local folder deliverable
+  folder=$(realpath -- "$1") || fail "cannot resolve $1"
+  deliverable=$(realpath -- "$2") || fail "cannot resolve $2"
+  folder=${folder%/}/
+  deliverable=${deliverable%/}/
+  if [[ $folder == "$deliverable"* || $deliverable == "$folder"* ]]; then
+    fail "keep the proof folder outside the deliverable and the deliverable outside the proof folder"
+  fi
+}
+
 case ${1:-} in
-  predict | cover | try) "$@" ;;
-  # Keep every attempt, so asking again until the answer changes leaves a trace.
-  settle) "$@" 2>&1 | tee -a "${2:-.}/attempts.log" ;;
+  predict | cover | try) ;;
+  settle)
+    [[ $# -eq 3 ]] || fail "settle needs FOLDER DELIVERABLE"
+    [[ -e $3 ]] || fail "DELIVERABLE does not exist: $3"
+    require_separate_paths "$2" "$3"
+    ;;
   *) sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac
+
+# All commands share the same evidence and generated proof. Acquire the
+# directory exclusively before opening even the attempt log.
+[[ -n ${2:-} ]] || fail "a proof folder is required"
+if [[ $1 == predict || $1 == cover ]]; then
+  mkdir -p -- "$2"
+fi
+lock=$2/.prove-it-lock
+mkdir -- "$lock" || fail "proof folder busy or unavailable: $2"
+trap 'rmdir -- "$lock"' EXIT
+require_private_outputs "$2"
+format=$(identity_format "$2")
+if [[ $1 == settle ]]; then
+  "$@" 2>&1 | tee -a -- "$2/attempts.log"
+else
+  "$@"
+fi

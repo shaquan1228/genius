@@ -5,6 +5,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -89,6 +90,158 @@ class ProveIt(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("cannot append to proof/answers", result.stdout)
         self.assertFalse((self.work / "proof/proof.bend").exists())
+
+    def test_settle_rechecks_the_handoff_after_the_last_counterexample(self):
+        body = TOTALS_60 + '\nif test "$1" = proof/promises/total/counterexample; then cp "$1" deliverable; fi'
+        self.assertEqual(self.predict(body).returncode, 0)
+        result = self.settle()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("deliverable changed", result.stdout)
+        self.assertNotIn("PROVED:", result.stdout)
+
+    def test_settle_does_not_record_an_answer_for_changed_input(self):
+        body = TOTALS_60 + '\nif test "$1" = deliverable; then echo changed > "$1"; fi'
+        self.assertEqual(self.predict(body).returncode, 0)
+        self.assertEqual(self.settle().returncode, 2)
+        self.assertFalse((self.work / "proof/answers").exists())
+
+    def predict_two_checks(self):
+        body = 'if test -r /dev/fd/3; then cat <&3 >/dev/null; fi\n' + TOTALS_60
+        self.assertEqual(self.predict(body).returncode, 0)
+        second = self.write("second", "#!/bin/sh\necho false\n")
+        second.chmod(0o755)
+        result = self.run_prove("predict", "proof", "other", "Another promise.", second, "near-miss")
+        self.assertEqual(result.returncode, 0)
+
+    def test_settle_isolates_the_promise_list_from_checks(self):
+        self.predict_two_checks()
+        self.assert_refused(self.settle())
+        answers = (self.work / "proof/answers").read_text().splitlines()
+        self.assertEqual([row.split()[0] for row in answers], ["total", "total", "other", "other"])
+
+    def test_try_isolates_the_promise_list_from_checks(self):
+        self.predict_two_checks()
+        result = self.run_prove("try", "proof", "deliverable")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("stopped by other", result.stdout)
+
+    def test_overlapping_settlements_cannot_exchange_proofs(self):
+        self.assertEqual(self.predict().returncode, 0)
+        self.write("wrong", "total: 40\n")
+        commands = self.work / "pause"
+        commands.mkdir()
+        wrapper = self.write(
+            "pause/bend",
+            '#!/bin/sh\necho ready\nread -r signal\nexec ' + shlex.quote(str(BEND)) + ' "$@"\n',
+        )
+        wrapper.chmod(0o755)
+        environment = os.environ | {"PATH": str(commands) + os.pathsep + os.environ["PATH"]}
+        with subprocess.Popen(
+            [str(PROVE), "settle", "proof", "wrong"], cwd=self.work, env=environment,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as first:
+            try:
+                log = self.work / "proof/bend.log"
+                deadline = time.monotonic() + 20
+                while not log.exists() or "ready" not in log.read_text():
+                    self.assertIsNone(first.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.02)
+                overlapping = self.settle()
+            finally:
+                output, errors = first.communicate("resume\n", timeout=60)
+        self.assertEqual(first.returncode, 1, output + errors)
+        self.assertIn("NOT PROVED", output)
+        self.assertEqual(overlapping.returncode, 2)
+        self.assertIn("busy", overlapping.stderr)
+        self.assertEqual(self.settle().returncode, 0)
+
+    def test_nested_proof_folder_is_refused_before_any_log_write(self):
+        self.assertEqual(self.predict("test -d \"$1\" && echo true || echo false").returncode, 0)
+        (self.work / "project").symlink_to(self.work, target_is_directory=True)
+        result = self.settle("project")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("outside", result.stderr)
+        self.assertFalse((self.work / "proof/attempts.log").exists())
+
+    def test_executable_and_nonexecutable_counterexample_are_distinct(self):
+        self.write("near-miss", "total: 60\n")
+        self.assertEqual(self.predict('test -x "$1" && echo true || echo false').returncode, 0)
+        (self.work / "deliverable").chmod(0o755)
+        self.assertEqual(self.settle().returncode, 0)
+
+    def test_changing_only_execute_permission_repairs_a_directory_delivery(self):
+        self.assertEqual(self.predict('test -x "$1/cli" && echo true || echo false').returncode, 0)
+        (self.work / "project").mkdir()
+        script = self.write("project/cli", "#!/bin/sh\n")
+        self.assert_refused(self.settle("project"))
+        script.chmod(0o755)
+        self.assertEqual(self.settle("project").returncode, 0)
+
+    def test_a_binary_response_cannot_supply_a_fresh_yes(self):
+        body = r"""if grep -q 50 "$1"; then echo false; else printf 'tr\000ue\n'; fi"""
+        self.assertEqual(self.predict(body).returncode, 0)
+        self.assert_refused(self.settle())
+        self.assertEqual((self.work / "proof/answers").read_text().split()[-1:], ["False"])
+
+    def test_a_trailing_blank_line_is_not_a_rejection(self):
+        result = self.predict(r"printf 'false\n\n'")
+        self.assertEqual(result.returncode, 2)
+
+    def test_old_promises_still_detect_execute_permission_changes_during_settlement(self):
+        body = (
+            'test -x "$1" && echo true || echo false\n'
+            'if test "$1" = proof/promises/total/counterexample; then chmod 0644 deliverable; fi'
+        )
+        self.assertEqual(self.predict(body).returncode, 0)
+        # This is the row that the original content-only writer saved.
+        self.write("proof/promised", "total 9cdeb555ab6ec60413246fc6a331326569c7a3c7 "
+                   "0f523443b7588a899b5f81892b7dffd6c03a2f1b\n")
+        (self.work / "deliverable").chmod(0o755)
+        result = self.settle()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("deliverable changed", result.stdout)
+
+    def test_existing_rejections_are_not_lost_when_reading_old_folders(self):
+        self.assertEqual(self.predict().returncode, 0)
+        question = "total f92edb99c021a100e3265eeac72cb24e773ae3d4"
+        self.write("proof/promised", question + " 0f523443b7588a899b5f81892b7dffd6c03a2f1b\n")
+        self.assertEqual(self.settle().returncode, 0)
+        rejected = question + " 81c16c0baf1968ec82c14e69a6d737a2329a081e False\n"
+        self.write("proof/answers", rejected)
+        self.assert_refused(self.settle())
+        self.assertTrue((self.work / "proof/answers").read_text().startswith(rejected))
+
+    def test_settlement_detects_a_missing_empty_subdirectory(self):
+        body = (
+            'test -d "$1/required" && echo true || echo false\n'
+            'if test "$1" = proof/promises/total/counterexample; then rmdir project/required; fi'
+        )
+        self.assertEqual(self.predict(body).returncode, 0)
+        (self.work / "project/required").mkdir(parents=True)
+        self.assertEqual(self.settle("project").returncode, 2)
+
+    def test_replacing_a_link_with_identical_file_contents_changes_the_delivery(self):
+        body = (
+            'test -L "$1" && echo true || echo false\n'
+            'if test "$1" = proof/promises/total/counterexample; then cp -f deliverable copy; mv copy link; fi'
+        )
+        self.assertEqual(self.predict(body).returncode, 0)
+        (self.work / "link").symlink_to("deliverable")
+        self.assertEqual(self.settle("link").returncode, 2)
+
+    def test_settle_refuses_linked_proof_outputs_before_writing(self):
+        self.assertEqual(self.predict().returncode, 0)
+        (self.work / "proof/proof.bend").symlink_to("../deliverable")
+        self.assertEqual(self.settle().returncode, 2)
+        self.assertEqual((self.work / "deliverable").read_text(), "total: 60\n")
+        self.assertFalse((self.work / "proof/answers").exists())
+
+    def test_settle_cannot_overwrite_a_hard_link_to_the_delivery(self):
+        self.assertEqual(self.predict().returncode, 0)
+        os.link(self.work / "deliverable", self.work / "proof/proof.bend")
+        self.assertEqual(self.settle().returncode, 2)
+        self.assertEqual((self.work / "deliverable").read_text(), "total: 60\n")
 
     def test_a_kept_promise_is_proved(self):
         self.assertEqual(self.predict().returncode, 0)
