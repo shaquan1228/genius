@@ -26,7 +26,10 @@ Take the request, or the current work if none is given. Predict the deliverable 
 - The counterexample is a near miss: what a plausible but wrong attempt would hand over. An empty or unrelated file is not one.
 - When only judgment can settle a sentence, the check asks someone who did not produce the deliverable, and you say who. A fresh agent that sees only the deliverable counts. If nobody can answer, leave it as a hypothesis and do not promise it.
 - Every settlement needs fresh answers for the deliverable and every counterexample. A "no" about a deliverable is permanent. Change the deliverable, or report the refusal.
-- Use a dedicated proof folder. `settle` refreshes only its marked copy of the Bend imports in `FOLDER/genius`. If an older copy or other files are already there without a marker, preserve them by moving that path aside before retrying. Keep the promise and answer records in place.
+- Use a dedicated proof folder outside the deliverable. Keep the deliverable outside that folder. Run one command at a time in each folder. If the folder is busy, wait for the active command to finish.
+- `settle` refreshes only its marked copy of the Bend imports in `FOLDER/genius`. If an older copy or other files are already there without a marker, preserve them by moving that path aside before retrying. Keep the promise and answer records in place.
+- Checks must leave their inputs unchanged. Symbolic links inside a checked directory must resolve within that directory. Otherwise a change outside the delivery could invalidate an answer.
+- New proof folders record file and directory permission bits. Existing folders retain their original IDs so earlier rejections still count. Start a new folder for a permission-sensitive promise and keep the old record.
 - Never edit the folder that `prove.sh` writes. To change a promise, start a new folder and report what changed and why.
 - The tester is a fresh agent that did not write the promises. If you cannot start one, say that nobody tested them.
 - Without `PROVED` from `prove.sh`, the work is not proven. Say so.

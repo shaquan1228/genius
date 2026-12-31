@@ -43,8 +43,16 @@ class Corpus(unittest.TestCase):
         for module in (ROOT / "docs/proofs").iterdir():
             if module.suffix == ".bend" and module.name[:3].isdigit():
                 shutil.copy(module, cls.modules / f"GNS{module.name[:3]}.bend")
-            elif module.is_dir() or module.suffix == ".bend":
-                (cls.modules / module.name).symlink_to(module, target_is_directory=module.is_dir())
+            # Bend validates resolved imports, including any dots in a symlink's target path.
+            elif module.is_dir():
+                shutil.copytree(module, cls.modules / module.name)
+            elif module.suffix == ".bend":
+                shutil.copy(module, cls.modules)
+
+    def test_fixture_imports_resolve_inside_the_temporary_module_tree(self):
+        for module in self.modules.rglob("*.bend"):
+            with self.subTest(module=module.name):
+                self.assertTrue(module.resolve().is_relative_to(self.modules.resolve()))
 
     def test_each_source_has_a_bend_counterpart(self):
         sources = [

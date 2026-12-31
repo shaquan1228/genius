@@ -15,31 +15,135 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
 
 fail() { echo "prove: $*" >&2; exit 2; }
 
-# One short id for the contents of a file or folder.
-digest() {
-  local file hash
-  if [[ -d $1 ]]; then
-    (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' file; do
-      [[ $file != *$'\n'* ]] || fail "cannot hash a filename containing a newline"
-      hash=$(git hash-object --no-filters "$file") || exit 1
-      printf '%s %s\n' "$hash" "$file"
-    done) | git hash-object --stdin
+# Old evidence must remain comparable. Live checks always use the current format.
+current_format=v3
+identity_format() {
+  local name question artifact
+  if [[ -s $1/promised ]]; then
+    read -r name question artifact < "$1/promised" || fail "cannot read $1/promised"
+    case $question in
+      v2-*) echo v2 ;;
+      "$current_format"-*) echo "$current_format" ;;
+      *) echo legacy ;;
+    esac
   else
-    git hash-object --no-filters -- "$1"
+    echo "$current_format"
   fi
 }
 
-append_record() {
-  local log=$1 promise=$2 artifact=$3 result=${4:-} asked contents
+case $(uname -s) in
+  Darwin | *BSD) mode_command=(stat -L -f '%Lp') ;;
+  *) mode_command=(stat -L -c '%a' --) ;;
+esac
+
+file_id() {
+  local file=$1 hash mode
+  hash=$(git hash-object --no-filters -- "$file") || return 1
+  case $format in
+    legacy) echo "$hash" ;;
+    v2)
+      if [[ -x $file ]]; then echo "v2-x-$hash"; else echo "v2-f-$hash"; fi
+      ;;
+    "$current_format")
+      mode=$("${mode_command[@]}" "$file") || return 1
+      echo "$format-f-$mode-$hash"
+      ;;
+  esac
+}
+
+link_id() {
+  {
+    readlink "$1" || exit 1
+    if [[ $# == 2 ]]; then printf '\0%s' "$2"; fi
+  } | git hash-object --stdin
+}
+
+tree_entries() {
+  local file hash target mode
+  find . -mindepth 1 -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' file; do
+    [[ $file != *$'\n'* ]] || fail "cannot hash a filename containing a newline"
+    if [[ -L $file ]]; then
+      [[ $format == legacy ]] && continue
+      # A link may pass through an alias outside the tree before returning to it.
+      target=$(realpath -- "$file") || fail "cannot resolve link $file"
+      [[ -e $file && ( $target == "$PWD/"* || $target == "$PWD" ) ]] ||
+        fail "link must resolve inside the checked directory: $file"
+      if [[ $format == "$current_format" ]]; then
+        hash=$(link_id "$file" "${target#"$PWD"}") || exit 1
+      else
+        hash=$(link_id "$file") || exit 1
+      fi
+      hash="$format-link-$hash"
+    elif [[ -d $file ]]; then
+      [[ $format == legacy ]] && continue
+      hash=v2-directory
+      if [[ $format == "$current_format" ]]; then
+        mode=$("${mode_command[@]}" "$file") || exit 1
+        hash="$format-directory-$mode"
+      fi
+    elif [[ -f $file ]]; then
+      hash=$(file_id "$file") || exit 1
+    else
+      fail "cannot hash special file $file"
+    fi
+    printf '%s %s\n' "$hash" "$file"
+  done
+}
+
+digest() {
+  local path=$1 hash link mode
+  if [[ -d $path ]]; then
+    # A trailing slash or /. hides the final symlink from test -L.
+    while [[ $path != / && ( $path == */ || $path == */. ) ]]; do
+      path=${path%/}
+      path=${path%/.}
+      path=${path:-/}
+    done
+    hash=$(CDPATH='' cd -P -- "$path" && tree_entries | git hash-object --stdin) || return 1
+    case $format in
+      legacy) ;;
+      v2) hash="v2-d-$hash" ;;
+      "$current_format")
+        mode=$("${mode_command[@]}" "$path") || return 1
+        hash="$format-d-$mode-$hash"
+        ;;
+    esac
+  elif [[ -f $path ]]; then
+    hash=$(file_id "$path") || return 1
+  else
+    return 1
+  fi
+  if [[ $format != legacy && -L $path ]]; then
+    link=$(link_id "$path") || return 1
+    hash="$format-link-$link-$hash"
+  fi
+  echo "$hash"
+}
+
+record_key() {
+  local promise=$1 artifact=$2 asked contents
   asked=$(digest "$promise/asked") || fail "cannot hash $promise/asked"
   contents=$(digest "$artifact") || fail "cannot hash $artifact"
-  printf '%s %s %s%s\n' "${promise##*/}" "$asked" "$contents" "${result:+ $result}" | tee -a "$log" ||
+  printf '%s %s %s\n' "${promise##*/}" "$asked" "$contents"
+}
+
+append_record() {
+  local log=$1 key=$2 result=${3:-}
+  require_private_file "$log"
+  printf '%s%s\n' "$key" "${result:+ $result}" | tee -a "$log" ||
     fail "cannot append to $log"
 }
 
 answer() {
   local output
-  output=$("$1" "$2") || output+=$'\ncrashed'
+  # Keep the promise stream private. Bash strips NULs and trailing newlines
+  # in command substitution, so escape NULs and preserve the last line.
+  if output=$("$1" "$2" 3<&- | LC_ALL=C tr '\000' '?' && printf .); then
+    output=${output%.}
+    output=${output%$'\n'}
+  else
+    output+=$'\ncrashed'
+  fi
   printf '%s\n' "$output" >&2
   case ${output##*$'\n'} in true) echo True ;; false) echo False ;; *) echo None ;; esac
 }
@@ -69,8 +173,10 @@ predict() {
   mkdir -p "$promise/asked"
   printf '%s\n' "$sentence" > "$promise/asked/sentence"
   cp "$check" "$promise/asked/check"
-  cp -R "$counterexample" "$promise/counterexample"
-  append_record "$folder/promised" "$promise" "$promise/counterexample" > /dev/null
+  cp -pR "$counterexample" "$promise/counterexample"
+  local key
+  key=$(record_key "$promise" "$promise/counterexample") || return $?
+  append_record "$folder/promised" "$key" > /dev/null
   echo "promised: $sentence"
 }
 
@@ -112,6 +218,7 @@ try() {
   fi
   local outcome="GOT THROUGH"
   [[ -z $stopped ]] || outcome="stopped by$stopped"
+  require_private_file "$folder/fakes"
   echo "  $fake: $outcome" | tee -a "$folder/fakes"
 }
 
@@ -136,25 +243,41 @@ prepare_imports() (
 
 # Bend sees every answer so far, each under the ids of what actually ran. LAWS.bend says what counts.
 settle() {
-  [[ $# -eq 2 ]] || fail "settle needs FOLDER DELIVERABLE"
   local folder=$1 deliverable=$2
-  [[ -e $deliverable ]] || fail "DELIVERABLE does not exist: $deliverable"
   command -v bend > /dev/null || fail "bend is not installed, so nothing was proved"
   local delivered promises="" broken="" name asked near_miss artifact result expected
-  local promise record current="" answers
-  delivered=$(digest "$deliverable") || fail "cannot hash $deliverable"
+  local promise record current="" answers before after initial key
+  local condition='Bool.and(kept(fresh), kept(answers))'
+  # Live checks always include modes, even for folders with older evidence.
+  initial=$(format=$current_format digest "$deliverable") || fail "cannot hash $deliverable"
+  delivered=$initial
+  if [[ $format != "$current_format" ]]; then
+    delivered=$(digest "$deliverable") || fail "cannot hash $deliverable"
+  fi
   [[ -s $folder/promised ]] || fail "nothing was promised in $folder"
   [[ -s $folder/request ]] || fail "say what became of each part of the request with cover first"
   prepare_imports "$folder/genius" || return $?
   while read -r name asked near_miss <&3; do
     promises+="D.Promised{D.Asked{\"$name\", \"$asked\"}, D.Contents{\"$near_miss\"}} <> "
+    # v2 recorded a directory link with a trailing slash under the target ID.
+    # Check that ID for earlier refusals without relabelling any evidence.
+    if [[ $delivered == v2-link-*-v2-d-* ]]; then
+      condition="Bool.and(D.unopposed(D.Expect{D.Asked{\"$name\", \"$asked\"}, D.Contents{\"${delivered#v2-link-*-}\"}, True{}}, answers), $condition)"
+    fi
     promise=$folder/promises/$name
     echo "$name: $(cat "$promise/asked/sentence")"
     expected=True
     for artifact in "$deliverable" "$promise/counterexample"; do
+      before=$(format=$current_format record_key "$promise" "$artifact") || return $?
       result=$(answer "$promise/asked/check" "$artifact")
+      after=$(format=$current_format record_key "$promise" "$artifact") || return $?
+      [[ $before == "$after" ]] || fail "$artifact or its check changed during observation"
       if [[ $result != None ]]; then
-        record=$(append_record "$folder/answers" "$promise" "$artifact" "$result") || return $?
+        key=$before
+        if [[ $format != "$current_format" ]]; then
+          key=$(record_key "$promise" "$artifact") || return $?
+        fi
+        record=$(append_record "$folder/answers" "$key" "$result") || return $?
         current+="$record"$'\n'
       fi
       echo "  $result for $artifact"
@@ -166,6 +289,9 @@ settle() {
   if [[ -e $folder/answers ]]; then
     answers=$(bend_readings < "$folder/answers") || fail "cannot read $folder/answers"
   fi
+  # A check may have created an output path since the initial inspection.
+  require_private_file "$folder/proof.bend"
+  require_private_file "$folder/bend.log"
   cat > "$folder/proof.bend" <<BEND
 import Base
 import ./genius/docs/proofs/types.bend as T
@@ -176,7 +302,7 @@ def promises() -> List<&2, D.Promise>: ${promises}Nil{}
 def fresh() -> List<&2, T.Fact>: $(printf '%s' "$current" | bend_readings)
 def answers() -> List<&2, T.Fact>: $answers
 def kept(readings: List<&2, T.Fact>) -> Bool: D.done(promises, D.Handed{D.Contents{"$delivered"}, readings})
-def done() -> {Bool.and(kept(fresh), kept(answers)) == True{}: Bool}: {==}
+def done() -> {$condition == True{}: Bool}: {==}
 BEND
   echo "The request:"
   cat "$folder/request"
@@ -191,6 +317,8 @@ BEND
   local verdict=()
   command -v lean > /dev/null && verdict=(--verdict)
   if BEND_NO_TELEMETRY=1 bend "$folder/proof.bend" ${verdict[@]+"${verdict[@]}"} > "$folder/bend.log" 2>&1; then
+    after=$(format=$current_format digest "$deliverable") || fail "cannot hash $deliverable"
+    [[ $after == "$initial" ]] || fail "deliverable changed during settlement: $deliverable"
     echo "PROVED: the promises above hold for $deliverable. Nothing else in it was checked."
     [[ $missing -eq 0 ]] || echo "BUT NOT EVERYTHING ASKED FOR: $missing part(s) of the request are impossible or left out, listed above."
   else
@@ -199,9 +327,68 @@ BEND
   fi
 }
 
+require_private_file() {
+  local output=$1 shared
+  [[ ! -L $output ]] || fail "refusing linked proof file: $output"
+  if [[ -f $output ]]; then
+    shared=$(find "$output" -links +1 -print) || fail "cannot inspect $output"
+    [[ -z $shared ]] || fail "refusing linked proof file: $output"
+  elif [[ -e $output && ! -d $output ]]; then
+    fail "not a regular proof file: $output"
+  fi
+}
+
+require_private_outputs() (
+  local output
+  CDPATH='' cd -P -- "$1" || fail "cannot enter $1"
+  for output in attempts.log answers proof.bend bend.log promised request fakes; do
+    require_private_file "$output"
+  done
+  # read ignores an unterminated last row. Never lose a promise or a refusal.
+  for output in promised answers; do
+    if [[ -f $output && -s $output ]]; then
+      tail -c 1 "$output" | IFS= read -r || fail "incomplete record in $1/$output"
+    fi
+  done
+)
+
+require_separate_paths() {
+  local folder deliverable
+  folder=$(realpath -- "$1") || fail "cannot resolve $1"
+  deliverable=$(realpath -- "$2") || fail "cannot resolve $2"
+  folder=${folder%/}/
+  deliverable=${deliverable%/}/
+  if [[ $folder == "$deliverable"* || $deliverable == "$folder"* ]]; then
+    fail "keep the proof folder outside the deliverable and the deliverable outside the proof folder"
+  fi
+}
+
 case ${1:-} in
-  predict | cover | try) "$@" ;;
-  # Keep every attempt, so asking again until the answer changes leaves a trace.
-  settle) "$@" 2>&1 | tee -a "${2:-.}/attempts.log" ;;
+  predict | cover | try) ;;
+  settle)
+    [[ $# -eq 3 ]] || fail "settle needs FOLDER DELIVERABLE"
+    [[ -e $3 ]] || fail "DELIVERABLE does not exist: $3"
+    require_separate_paths "$2" "$3"
+    ;;
   *) sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac
+
+# All commands share the same evidence and generated proof. Acquire the
+# directory exclusively before opening even the attempt log.
+[[ -n ${2:-} ]] || fail "a proof folder is required"
+if [[ $1 == predict || $1 == cover ]]; then
+  mkdir -p -- "$2"
+fi
+lock=$2/.prove-it-lock
+mkdir -- "$lock" || fail "proof folder busy or unavailable: $2"
+trap 'rmdir -- "$lock"' EXIT
+require_private_outputs "$2"
+format=$(identity_format "$2")
+if [[ $1 == settle ]]; then
+  # The pipeline worker can outlive a cancelled parent. It owns the lock
+  # until Bend has finished reading its proof.
+  trap - EXIT
+  (trap 'rmdir -- "$lock"' EXIT; "$@") 2>&1 | tee -a -- "$2/attempts.log"
+else
+  "$@"
+fi
